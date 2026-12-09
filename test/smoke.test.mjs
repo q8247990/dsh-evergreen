@@ -197,3 +197,19 @@ test('dream scheduling is idempotent: create once, then edit the same task', asy
   assert.equal(stored.everyHours, 6)
   assert.equal(stored.deep, true)
 })
+
+test('team claims name the other owner and ignore own tasks', async () => {
+  const { teamClaims } = await import('../lib/teams.js')
+  const ws = '/tmp/ws'
+  const tasks = [
+    { id: '3', subject: '改 misc', status: 'in_progress', ownerId: 'other', ownerName: '别的会话', writeScopes: ['misc'] },
+    { id: '4', subject: '改 notes', status: 'pending', ownerId: 'me', writeScopes: ['notes'] },
+    { id: '5', subject: '已完成', status: 'completed', ownerId: 'other', writeScopes: ['done'] },
+  ]
+  const ctx = { agentTeams: { listTasks: () => tasks } }
+  const agent = { session: { header: { id: 'me' } } }
+  const claims = teamClaims(ctx, agent, ws, ['misc/a.md', 'notes/a.md', 'done/a.md'])
+  assert.equal(claims.size, 1)
+  assert.match(claims.get('/tmp/ws/misc/a.md'), /任务 #3/)
+  assert.equal(teamClaims({}, agent, ws, ['misc/a.md']).size, 0)
+})
