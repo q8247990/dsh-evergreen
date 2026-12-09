@@ -1,24 +1,30 @@
 /** dsh-evergreen — evergreen workspace memory for DeepSeek Harness. */
 
 import z from '@deepseek-ai/schemastery'
+import type { Context } from '@deepseek-ai/cordis'
 import { installHooks } from './hooks.js'
 import { registerTools } from './tools.js'
 import type { EvergreenConfig } from './types.js'
 
+/** Plugin name registered with the Loader. */
 export const name = 'dsh-evergreen'
+
+/** Host services this plugin consumes; dreams and teams mount when their services exist. */
 export const inject = ['tools']
 
 export const Config = z.object({
   hintEnabled: z.boolean().default(true).description('读前新鲜度提示'),
-  gateEnabled: z.boolean().default(true).description('领域写权之外写入时询问'),
+  gateEnabled: z.boolean().default(true).description('领域写权之外的写入自动转提案'),
+  historyEnabled: z.boolean().default(true).description('领域内写入成功后追加 history 行'),
 })
 
-export function apply(ctx: any, config: Partial<EvergreenConfig> = {}): void {
+export function apply(ctx: Context, config: Partial<EvergreenConfig> = {}): void {
   const settings: EvergreenConfig = {
     hintEnabled: config.hintEnabled ?? true,
     gateEnabled: config.gateEnabled ?? true,
+    historyEnabled: config.historyEnabled ?? true,
   }
-  registerTools(ctx)
+  registerTools(ctx, settings)
   installHooks(ctx, settings)
 }
 

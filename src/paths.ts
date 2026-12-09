@@ -1,10 +1,11 @@
 /** Workspace-relative path helpers. */
 
 import path from 'node:path'
+import type { DomainRecord } from './types.js'
 
 /** Resolve the workspace of the session behind a tool execution or agent. */
 export function workspaceOf(exec: any): string {
-  const cwd = exec?.agent?.session?.header?.cwd
+  const cwd = exec?.agent?.session?.header?.cwd ?? exec?.session?.header?.cwd
   return typeof cwd === 'string' && cwd.length > 0 ? cwd : process.cwd()
 }
 
@@ -16,12 +17,16 @@ export function memoryDir(ws: string): string {
 /** Resolve a workspace-relative path, rejecting escapes outside the workspace. */
 export function resolveInWorkspace(ws: string, relative: string): string | undefined {
   const abs = path.resolve(ws, relative)
-  const rel = path.relative(ws, abs)
-  if (rel.startsWith('..') || path.isAbsolute(rel)) return undefined
-  return abs
+  return isInside(ws, abs) ? abs : undefined
 }
 
-/** True when `target` equals `scope` or sits below it. */
+/** True when `abs` is the workspace root or sits below it. */
+export function isInside(ws: string, abs: string): boolean {
+  const rel = path.relative(ws, abs)
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
+/** True when `target` equals `scope` or sits below it (both resolved against `ws`). */
 export function isWithin(ws: string, target: string, scope: string): boolean {
   const absTarget = path.resolve(ws, target)
   const absScope = path.resolve(ws, scope)
@@ -33,4 +38,9 @@ export function isWithin(ws: string, target: string, scope: string): boolean {
 export function displayPath(ws: string, target: string): string {
   const rel = path.relative(ws, path.resolve(ws, target))
   return rel.length > 0 ? rel : '.'
+}
+
+/** The domain whose roots contain `cwd`, if any: this session's home domain. */
+export function homeDomainOf(domains: DomainRecord[], ws: string, cwd: string): DomainRecord | undefined {
+  return domains.find(domain => domain.roots.some(root => isWithin(ws, cwd, root)))
 }

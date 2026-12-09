@@ -2,7 +2,7 @@
 
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { memoryDir } from './paths.js'
+import { isWithin, memoryDir } from './paths.js'
 import type { DomainRecord } from './types.js'
 
 const DOMAINS_FILE = 'domains.json'
@@ -22,6 +22,11 @@ export async function writeDomains(ws: string, domains: DomainRecord[]): Promise
     path.join(memoryDir(ws), DOMAINS_FILE),
     `${JSON.stringify(domains, null, 2)}\n`,
   )
+}
+
+/** The first domain whose write scope covers `abs`, if any. */
+export function domainForPath(domains: DomainRecord[], ws: string, abs: string): DomainRecord | undefined {
+  return domains.find(domain => domain.writeScopes.some(scope => isWithin(ws, abs, scope)))
 }
 
 /** Replace a file without exposing partial content; same-directory rename is atomic. */

@@ -1,0 +1,86 @@
+/** Which writes are inside a domain's write scope, and which must become proposals. */
+
+import path from 'node:path'
+import { displayPath, isInside, isWithin, memoryDir } from './paths.js'
+import { domainForPath } from './store.js'
+import type { DomainRecord } from './types.js'
+
+/** One intercepted tool call and the workspace files it would touch. */
+export interface WriteIntent {
+  tool: string
+  targets: string[]
+  args: Record<string, unknown>
+}
+
+const PATCH_FILE = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm
+const PATCH_MOVE = /^\*\*\* Move to: (.+)$/gm
+
+function patchTargets(input: unknown): string[] {
+  if (typeof input !== 'string') return []
+  const targets = new Set<string>()
+  for (const regex of [PATCH_FILE, PATCH_MOVE]) {
+    for (const match of input.matchAll(regex)) {
+      const target = match[1]?.trim()
+      if (target) targets.add(target)
+    }
+  }
+  return [...targets]
+}
+
+/** Extract the write intent of a tool call; undefined when the tool cannot mutate files. */
+export function writeIntentOf(name: string, args: unknown): WriteIntent | undefined {
+  const record = typeof args === 'object' && args !== null ? args as Record<string, unknown> : {}
+  if (name === 'write' || name === 'edit') {
+    const target = record.file_path
+    if (typeof target !== 'string' || target.length === 0) return undefined
+    return { tool: name, targets: [target], args: record }
+  }
+  if (name === 'apply_patch') {
+    const targets = patchTargets(record.input)
+    if (targets.length === 0) return undefined
+    return { tool: name, targets, args: record }
+  }
+  return undefined
+}
+
+export interface GateInput {
+  ws: string
+  domains: DomainRecord[]
+  targets: string[]
+  /** Absolute path → description of a Team task that claims it. */
+  claims?: ReadonlyMap<string, string>
+}
+
+export type GateOutcome =
+  | { allow: true }
+  | { allow: false; reasons: string[]; outOfScope: string[] }
+
+function memoryExempt(ws: string, abs: string): boolean {
+  const memory = path.resolve(memoryDir(ws))
+  if (abs === memory || !abs.startsWith(memory + path.sep)) return false
+  return path.basename(abs) !== 'domains.json'
+}
+
+/** Decide whether every in-workspace target is covered by a domain write scope. */
+export function evaluateGate(input: GateInput): GateOutcome {
+  const { ws, domains, targets, claims } = input
+  const reasons: string[] = []
+  const outOfScope: string[] = []
+  for (const target of targets) {
+    const abs = path.resolve(ws, target)
+    if (!isInside(ws, abs)) continue
+    if (memoryExempt(ws, abs)) continue
+    if (domainForPath(domains, ws, abs)) continue
+    outOfScope.push(abs)
+    const claim = claims?.get(abs)
+    const rel = displayPath(ws, abs)
+    if (path.basename(abs) === 'domains.json' && isWithin(ws, abs, '.dsh/memory')) {
+      reasons.push(`${rel} 是领域注册表，请用 evergreen_register_domain 修改`)
+    } else if (claim) {
+      reasons.push(`${rel} ${claim}`)
+    } else {
+      reasons.push(`${rel} 不在任何领域的写权内`)
+    }
+  }
+  return outOfScope.length === 0 ? { allow: true } : { allow: false, reasons, outOfScope }
+}

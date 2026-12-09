@@ -1,0 +1,62 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Evergreen",
+    "zh": "常青"
+  },
+  "description": {
+    "en": "Domain-owned workspace memory, proposal-based writes, freshness hints, and a scheduled dream session.",
+    "zh": "按领域归属的工作区记忆、越权转提案、一行新鲜度提示，以及定时梦 session。"
+  },
+  "metadata": {
+    "categories": {
+      "knowledge": {
+        "title": {
+          "en": "Knowledge",
+          "zh": "知识管理"
+        }
+      }
+    },
+    "labels": {
+      "workspace": {
+        "title": {
+          "en": "Workspace",
+          "zh": "工作区"
+        }
+      },
+      "memory": {
+        "title": {
+          "en": "Memory",
+          "zh": "记忆"
+        }
+      }
+    }
+  },
+  "plugins": [
+    {
+      "name": "dsh-evergreen",
+      "title": {
+        "en": "Evergreen",
+        "zh": "常青"
+      },
+      "description": {
+        "en": "Keep every session in one workspace on the same page. Domains own knowledge; out-of-scope writes become reviewable proposals; one-line freshness hints; a bounded, scheduled dream session. No ledger, no memory layer, no approval prompts.",
+        "zh": "让同一工作区的每个 session 始终在同一页上。领域拥有知识，越权写入转成可审阅提案，每步前一行新鲜度提示，定时梦 session 有界运行。没有账本、没有独立记忆层、不依赖审批弹窗。"
+      },
+      "icon": "icons/dsh-evergreen.png",
+      "author": "clarityai",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1796835283,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.2"
+          }
+        }
+      ]
+    }
+  ]
+}

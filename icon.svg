@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="dsh-evergreen">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1B4A36"/>
+      <stop offset="1" stop-color="#081F17"/>
+    </linearGradient>
+    <linearGradient id="leaf" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#39C98A"/>
+      <stop offset="1" stop-color="#A6F5CE"/>
+    </linearGradient>
+    <linearGradient id="page" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E4F8ED"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="56" fill="url(#bg)"/>
+  <rect x="84" y="66" width="88" height="124" rx="14" fill="url(#page)"/>
+  <rect x="100" y="104" width="56" height="7" rx="3.5" fill="#2E7D5B" opacity="0.32"/>
+  <rect x="100" y="122" width="44" height="7" rx="3.5" fill="#2E7D5B" opacity="0.26"/>
+  <rect x="100" y="140" width="50" height="7" rx="3.5" fill="#2E7D5B" opacity="0.2"/>
+  <path d="M150 68 C 176 38 194 28 208 26 C 196 54 184 70 158 76 C 152 77 149 73 150 68 Z" fill="url(#leaf)"/>
+    
+</svg>
