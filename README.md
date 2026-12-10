@@ -2,9 +2,9 @@
 
 **Keep every session in one workspace on the same page.**
 
-Shared, domain-owned knowledge for DeepSeek Harness — with proposals instead of silent
-out-of-scope writes, one-line freshness hints, and a scheduled dream session. No ledger,
-no memory layer, no approval prompts.
+Shared, area-scoped knowledge for DeepSeek Harness — with proposals instead of silent
+writes to unnamed places, one-line freshness hints, and a scheduled dream session. No
+ledger, no memory layer, no approval prompts, no ownership model.
 
 [中文](README.zh.md) | English
 
@@ -18,13 +18,14 @@ and a collaboration disappears when the session ends.
 
 dsh-evergreen gives the workspace one shared substrate:
 
-- **Domains** own knowledge. A domain is a path (or file) plus an owner and a write scope.
-- **Writes** inside a domain's scope land directly and atomically; writes outside every
-  scope become reviewable **proposals** instead of failing or asking for approval.
-- **Freshness** is checked where it matters: when a session is about to take its next step,
-  it gets one line naming the files it read that have since changed.
-- **Dream** is just a workspace session on a schedule: consolidate, archive, rebuild the
-  index, write `dreams.md`. Each run is fresh and bounded.
+- **Areas** (domains) are just named sets of paths: which files this knowledge covers.
+  Any session that meets a new area opens one; there is no owner field to fill in.
+- **Writes** to a covered path land directly and atomically. Writes to a path no area
+  covers become reviewable **proposals** instead of failing or asking for approval.
+- **Freshness** is checked where it matters: before a session takes its next step it gets
+  one line naming the files it read that have since changed.
+- **Dream** is a workspace session on a schedule: merge duplicate areas, consolidate,
+  archive, rebuild the index, write `dreams.md`. Each run is fresh and bounded.
 
 ## Install
 
@@ -46,20 +47,22 @@ dsh --profile web --dump-config | grep dsh-evergreen
 
 ## Quick start
 
-In a workspace you already use, ask the agent to register its domains:
+In a workspace you already use, open the areas as you meet them:
 
 ```text
-Call evergreen_register_domain:
-  id="hosts", owner="you", roots=["HOSTS.md"], writeScopes=["HOSTS.md"]
-Call evergreen_register_domain:
-  id="inference", owner="you", roots=["INFERENCE_STACK.md", "docs/inference"]
+Call evergreen_open_domain: paths=["HOSTS.md"]
+Call evergreen_open_domain: paths=["INFERENCE_STACK.md", "docs/inference"]
+Call evergreen_open_domain: paths=["NAS.md", "NAS_OPENAPI.md"]
 ```
 
-That writes `.dsh/memory/domains.json` and builds `.dsh/memory/index.md`. From then on:
+Ids are derived from the first path (`hosts`, `inference-stack`, `nas`) unless you pass
+`id`. Opening a path that is already covered returns the existing area and creates
+nothing. That writes `.dsh/memory/domains.json` and builds `.dsh/memory/index.md`. From
+then on:
 
 - writing `HOSTS.md` or anything under `docs/inference/` succeeds directly;
 - writing `notes/scratch.md` returns a denial whose content is saved under
-  `.dsh/memory/proposals/`, ready to review and apply;
+  `.dsh/memory/proposals/`, with a hint to open an area if it is long-lived;
 - reading a file and then changing it elsewhere produces
   `[常青] HOSTS.md 已在 11:07 更新；需要最新内容请重读。` before the next step;
 - `evergreen_dream` schedules the periodic consolidation session.
@@ -71,24 +74,28 @@ That writes `.dsh/memory/domains.json` and builds `.dsh/memory/index.md`. From t
 | Layer | Where | When | Written by |
 |---|---|---|---|
 | Instructions | `AGENTS.md` | every step | humans; the plugin only reads |
-| Domain knowledge | Markdown under domain roots | on demand | direct writes inside scope, proposals outside |
-| History | `.dsh/memory/history/<domain>.md` | never loaded proactively | append-only, one line per write |
+| Area knowledge | Markdown under area paths | on demand | direct writes when covered, proposals otherwise |
+| History | `.dsh/memory/history/<area>.md` | never loaded proactively | append-only, one line per write |
 | Archive | `.dsh/memory/archive/` | only when restoring | moved in, never deleted |
 
-Precedence: instructions > domain > history. There is deliberately **no memory layer** —
+Precedence: instructions > areas > history. There is deliberately **no memory layer** —
 `AGENTS.md` is already the always-on instruction channel.
 
-### Write routing
+### Coverage and proposals
 
-| Tool | In scope | Out of scope |
+An area covers a file when the file is at or below one of the area's paths. Coverage is
+only a naming boundary, not a permission: any session can open an area. The plugin keeps
+the write path honest by asking the session to *name* the place it is writing to.
+
+| Tool | Covered | Not covered / `AGENTS.md` |
 |---|---|---|
 | `write`, `edit` | atomic direct write | saved as a proposal, call denied with the proposal id |
 | `apply_patch` | direct write | one proposal per touched file |
-| `bash`, manual edits | allowed | not gated — a documented gap, not a security boundary |
+| `bash`, manual edits | allowed | not intercepted — a documented gap, not a security boundary |
 
 `evergreen_apply_proposal` re-applies a pending proposal. It refuses while the target is
-still outside every write scope; `force: true` records an explicit, human-approved override.
-Proposals are plain JSON + Markdown, so a human can read, edit, or delete them.
+still uncovered; `force: true` records an explicit override. Proposals are plain JSON +
+Markdown, so a human can read, edit, or delete them.
 
 ### Freshness hint
 
@@ -98,20 +105,20 @@ Proposals are plain JSON + Markdown, so a human can read, edit, or delete them.
 - One line, ≤ 120 characters, at most three file names, no diff, no content.
 - A session's own `write`/`edit`/`apply_patch` never triggers its own hint.
 
-### Domain lifecycle
+### Areas: open, merge, retire
 
-Write scopes are kept **disjoint**; a registration that overlaps another domain's scope is refused.
-Lifecycle operations are registry-level and never move or delete documents:
+Any session may open an area; no owner, no assignment. Duplicates and overlaps are legal —
+the dream cleans them up.
 
-- `evergreen_register_domain` — create or update one domain;
-- `evergreen_merge_domains` — fold one or more domains into another: union roots/scopes, append the
+- `evergreen_open_domain` — open paths, or extend an area by passing its `id`;
+- `evergreen_merge_domains` — fold one or more areas into another: union paths, append the
   sources' history under `## 合并自 <id>`, archive their history files, rebuild the index;
 - `evergreen_rename_domain` — rename the id; the history file follows;
-- `evergreen_remove_domain` — retire a domain; documents stay, history is archived.
+- `evergreen_remove_domain` — retire an area; documents stay, history is archived.
 
-Splitting is two steps: shrink the old domain's roots first, then register the new one. The full
-policy — when a domain is worth creating, when two domains should merge, what merge does and does
-not touch — is in [docs/DOMAINS.md](docs/DOMAINS.md).
+There is no `writeScopes`/`owner` split any more: an area's `paths` are both what it
+indexes and what it covers for writing. The full policy — when to open, when two areas
+should merge, what merge does and does not touch — is in [docs/DOMAINS.md](docs/DOMAINS.md).
 
 ### Dream
 
@@ -119,7 +126,9 @@ not touch — is in [docs/DOMAINS.md](docs/DOMAINS.md).
 opens a fresh session in the same workspace. Its prompt is self-contained and bounded:
 
 - light sleep: ≤ 3 minutes, ≤ 50 entries; deep sleep: ≤ 15 minutes, ≤ 200 entries;
-- consolidate `.dsh/memory/unfiled/` into domain docs (domain first, instructions only as proposals);
+- **merge areas**: overlapping, duplicate, or one-or-two-file areas with no distinct role;
+  rename unclear ids; retire dead ones;
+- consolidate `.dsh/memory/unfiled/` into area docs (areas first, instructions only as proposals);
 - archive stale entries (never delete), rebuild the index;
 - overwrite `.dsh/memory/dreams.md` with the latest report only.
 
@@ -131,54 +140,56 @@ opens a fresh session in the same workspace. Its prompt is self-contained and bo
 
 Team task write scopes are advisory by design. dsh-evergreen reads them and:
 
-- reports which domain every task scope belongs to, and which scopes belong to no domain
+- reports which area every task scope belongs to, and which scopes belong to no area
   (`evergreen_teams`);
-- treats a write target claimed by another owner's open task as out of scope, so it becomes
+- treats a write target claimed by another owner's open task as unnameable, so it becomes
   a proposal with the claiming task named in the reason.
 
-No new task concept is introduced: tasks, dependencies, and ownership stay in
+No new task concept is introduced: tasks, dependencies, and assignment stay in
 `@deepseek-ai/dsh-agent-team`.
 
 ## Tools
 
 | Tool | Purpose |
 |---|---|
-| `evergreen_register_domain` | create/update a domain and rebuild the index |
-| `evergreen_domains` | list domains, mark this session's home domain |
+| `evergreen_open_domain` | open an area for paths (reuses coverage, extends an explicit id) |
+| `evergreen_domains` | list areas and their paths |
 | `evergreen_index` | rebuild `.dsh/memory/index.md` |
-| `evergreen_merge_domains` | fold domains into one (union roots/scopes, merge history) |
-| `evergreen_rename_domain` | rename a domain id (history follows) |
-| `evergreen_remove_domain` | retire a domain; documents stay, history archived |
+| `evergreen_merge_domains` | fold areas into one (union paths, merge history) |
+| `evergreen_rename_domain` | rename an area id (history follows) |
+| `evergreen_remove_domain` | retire an area; documents stay, history archived |
 | `evergreen_proposals` | list pending/applied write proposals |
-| `evergreen_apply_proposal` | apply a pending proposal (`force` for a reviewed override) |
-| `evergreen_history` | append a one-line note to a domain's history |
-| `evergreen_teams` | align Team `writeScopes` with domains |
+| `evergreen_apply_proposal` | apply a pending proposal (`force` for an explicit override) |
+| `evergreen_history` | append a one-line note to an area's history |
+| `evergreen_teams` | align Team `writeScopes` with areas |
 | `evergreen_dream` | schedule/update the dream session |
 
 ## State on disk
 
 ```text
 <workspace>/.dsh/memory/
-├── domains.json     # registry: id / owner / roots / writeScopes / driveMode
+├── domains.json     # registry: id / paths
 ├── index.md         # generated; do not edit
 ├── dream.json       # the one dream task for this workspace
 ├── dreams.md        # latest dream report (overwritten each run)
 ├── history/<id>.md  # append-only lines
+├── history/archive/ # merged/renamed/removed history
 ├── proposals/       # <id>.json + <id>.md per intercepted write
 ├── unfiled/         # one fact per file, consolidated by the dream
-└── archive/         # moved out of domain docs, never deleted
+└── archive/         # moved out of area docs, never deleted
 ```
 
 Everything is workspace-scoped: another workspace neither reads nor writes this state.
-Migrating means copying the directory.
+Migrating means copying the directory. Registries written by 0.1.x (`roots` /
+`writeScopes` / `owner`) are read as `paths` and rewritten on the next change.
 
 ## Configuration
 
 | Key | Default | Meaning |
 |---|---|---|
 | `hintEnabled` | `true` | one-line freshness hint before a step |
-| `gateEnabled` | `true` | out-of-scope writes become proposals |
-| `historyEnabled` | `true` | append a history line after an in-scope write |
+| `gateEnabled` | `true` | uncovered writes become proposals |
+| `historyEnabled` | `true` | append a history line after a covered write |
 
 ```yaml
 - id: dsh-evergreen
@@ -190,7 +201,8 @@ Migrating means copying the directory.
 
 ## Limits
 
-- **Cooperation layer, not a security boundary.** `bash` and hand edits bypass the gate.
+- **Cooperation layer, not a security boundary.** `bash` and hand edits bypass the check,
+  and any session may open an area. Naming is a coordination act, not a permission grant.
 - **Workspace only.** Paths outside the workspace are not governed.
 - **No ledger, no replay, no audit.** The document is the source of truth; the session log
   is the audit trail.
@@ -206,8 +218,8 @@ pnpm build
 node --test test/
 ```
 
-A ready-made headless test profile lives in `docs/PLAN.md`; it is how the P0–P3 acceptance
-run was performed against a copy of a real notes workspace.
+A ready-made headless test profile lives in `docs/PLAN.md`; it is how the acceptance runs
+were performed against a copy of a real notes workspace.
 
 ## License
 

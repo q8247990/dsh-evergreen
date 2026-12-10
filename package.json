@@ -1,7 +1,7 @@
 {
   "name": "dsh-evergreen",
   "version": "0.1.0",
-  "description": "Evergreen workspace memory for DeepSeek Harness — domain-owned knowledge, proposals instead of writes outside scope, one-line freshness hints, and a scheduled dream session. · 让同一工作区的每个 session 始终在同一页上：领域知识、越权转提案、一行新鲜度提示、定时梦 session。",
+  "description": "Evergreen workspace memory for DeepSeek Harness — named areas, proposals instead of silent writes to unnamed paths, one-line freshness hints, and a scheduled dream session that merges areas. · 让同一工作区的每个 session 始终在同一页上：命名区域、未覆盖写入转提案、一行新鲜度提示、定时梦 session 负责合并。",
   "type": "module",
   "main": "./lib/index.js",
   "exports": {

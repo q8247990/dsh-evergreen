@@ -1,23 +1,18 @@
 /** Domain registry, proposals, and plugin configuration types. */
 
-export type DriveMode = 'session' | 'schedule' | 'event'
-
-/** One knowledge-ownership unit inside a workspace. */
+/**
+ * One named area of a workspace: a set of paths that the plugin indexes and
+ * treats as writable. It is a collaboration boundary, not an ownership record:
+ * any session may open one, and the dream consolidates duplicates later.
+ */
 export interface DomainRecord {
   /** Stable domain id, unique inside one workspace. */
   id: string
-  /** Workspace-relative directories the domain owns. */
-  roots: string[]
-  /** Human owner responsible for the domain. */
-  owner: string
-  /** Workspace-relative path prefixes this domain may write. */
-  writeScopes: string[]
-  driveMode: DriveMode
-  /** Explicit exceptions (paths or rules) that override the default gate. */
-  exceptions?: string[]
+  /** Workspace-relative files or directories covered by this area. */
+  paths: string[]
 }
 
-/** One out-of-scope write captured for human review instead of being executed. */
+/** One write captured for human review instead of being executed. */
 export interface ProposalRecord {
   id: string
   createdAt: string

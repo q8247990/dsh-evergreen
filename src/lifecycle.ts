@@ -1,84 +1,83 @@
-/** Domain lifecycle: create/update, merge, rename, remove — registry-level operations. */
+/** Domain lifecycle: open on demand, merge, rename, remove. */
 
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { rebuildIndex } from './index-gen.js'
-import { displayPath, isWithin, memoryDir } from './paths.js'
-import { readDomains, writeDomains } from './store.js'
-import { atomicWrite } from './store.js'
+import { displayPath, memoryDir } from './paths.js'
+import { atomicWrite, domainForPath, readDomains, writeDomains } from './store.js'
 import { humanTime, stamp } from './time.js'
 import type { DomainRecord } from './types.js'
 
-/** One write-scope overlap between a candidate domain and an existing one. */
-export interface ScopeConflict {
-  domain: string
-  other: string
-  scope: string
-  otherScope: string
+/** Derive a readable id from the first uncovered path. */
+export function deriveDomainId(area: string): string {
+  const base = path.basename(area).replace(/\.md$/i, '')
+  const slug = base
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[.-]+|[.-]+$/g, '')
+    .slice(0, 48)
+  return slug || 'area'
 }
 
-/** Write scopes must stay disjoint: routing a write to one owner cannot be ambiguous. */
-export function scopeConflicts(
-  domains: DomainRecord[],
-  record: DomainRecord,
-  ws: string,
-): ScopeConflict[] {
-  const conflicts: ScopeConflict[] = []
-  for (const other of domains) {
-    if (other.id === record.id) continue
-    for (const scope of record.writeScopes) {
-      for (const otherScope of other.writeScopes) {
-        if (isWithin(ws, scope, otherScope) || isWithin(ws, otherScope, scope)) {
-          conflicts.push({ domain: record.id, other: other.id, scope, otherScope })
-        }
-      }
-    }
+function uniqueId(domains: DomainRecord[], base: string): string {
+  let id = base
+  let suffix = 2
+  while (domains.some(domain => domain.id === id)) {
+    id = `${base}-${suffix}`
+    suffix += 1
   }
-  return conflicts
+  return id
 }
 
-/** All conflicts among the current registry (used to surface legacy overlaps). */
-export function registryConflicts(domains: DomainRecord[], ws: string): ScopeConflict[] {
-  const seen = new Set<string>()
-  const conflicts: ScopeConflict[] = []
-  for (const record of domains) {
-    for (const conflict of scopeConflicts(domains, record, ws)) {
-      const key = [conflict.domain, conflict.other, conflict.scope, conflict.otherScope].sort().join('|')
-      if (seen.has(key)) continue
-      seen.add(key)
-      conflicts.push(conflict)
-    }
-  }
-  return conflicts
-}
-
-export function formatConflicts(conflicts: ScopeConflict[]): string {
-  return conflicts
-    .map(conflict => `写权 ${conflict.scope}（${conflict.domain}）与 ${conflict.otherScope}（${conflict.other}）重叠`)
-    .join('；')
-}
-
-export interface UpsertResult {
+export interface OpenResult {
+  ids: string[]
   created: boolean
+  domain?: DomainRecord
   docCount: number
-  domains: DomainRecord[]
-  conflicts: ScopeConflict[]
 }
 
-/** Create or replace one domain; refuses write-scope overlaps with other domains. */
-export async function upsertDomain(ws: string, record: DomainRecord): Promise<UpsertResult> {
+/**
+ * Open an area for the paths that no domain covers yet.
+ *
+ * - Every path already covered by some domain: reuse those domains, create nothing.
+ * - Some paths uncovered: open one domain for exactly the uncovered paths.
+ * - `id` supplied: upsert that domain (explicit intent to extend it).
+ */
+export async function openDomain(ws: string, paths: string[], id?: string): Promise<OpenResult> {
   const domains = await readDomains(ws)
-  const conflicts = scopeConflicts(domains, record, ws)
-  if (conflicts.length > 0) {
-    return { created: false, docCount: 0, domains, conflicts }
+
+  if (id) {
+    const existing = domains.find(domain => domain.id === id)
+    const record: DomainRecord = {
+      id,
+      paths: [...new Set([...(existing?.paths ?? []), ...paths])],
+    }
+    const next = existing
+      ? domains.map(domain => domain.id === id ? record : domain)
+      : [...domains, record]
+    await writeDomains(ws, next)
+    const index = await rebuildIndex(ws, next)
+    return { ids: [id], created: existing === undefined, domain: record, docCount: index.docCount }
   }
-  const existing = domains.findIndex(domain => domain.id === record.id)
-  const created = existing < 0
-  if (created) domains.push(record)
-  else domains[existing] = record
-  await writeDomains(ws, domains)
-  const index = await rebuildIndex(ws, domains)
-  return { created, docCount: index.docCount, domains, conflicts: [] }
+
+  const coveredBy = new Set<string>()
+  const uncovered: string[] = []
+  for (const area of paths) {
+    const domain = domainForPath(domains, ws, area)
+    if (domain) coveredBy.add(domain.id)
+    else uncovered.push(area)
+  }
+  if (uncovered.length === 0) {
+    const index = await rebuildIndex(ws, domains)
+    return { ids: [...coveredBy], created: false, docCount: index.docCount }
+  }
+
+  const record: DomainRecord = { id: uniqueId(domains, deriveDomainId(uncovered[0]!)), paths: uncovered }
+  const next = [...domains, record]
+  await writeDomains(ws, next)
+  const index = await rebuildIndex(ws, next)
+  return { ids: [record.id], created: true, domain: record, docCount: index.docCount }
 }
 
 function historyFile(ws: string, id: string): string {
@@ -120,11 +119,7 @@ async function archiveHistory(ws: string, id: string, suffix: string): Promise<s
   return target
 }
 
-async function appendMergedHistory(
-  ws: string,
-  intoId: string,
-  fromIds: string[],
-): Promise<string[]> {
+async function appendMergedHistory(ws: string, intoId: string, fromIds: string[]): Promise<string[]> {
   const target = historyFile(ws, intoId)
   const existing = await readMaybe(target)
   const header = existing ?? `# ${intoId} 变更记录\n\n> 只追加；由 dsh-evergreen 在领域内写入成功后记录。\n\n`
@@ -148,15 +143,13 @@ async function appendMergedHistory(
 export interface MergeResult {
   ok: boolean
   error?: string
-  conflict?: ScopeConflict[]
   record?: DomainRecord
   merged?: string[]
   docCount?: number
   archivedHistory?: string[]
-  ownerNote?: string
 }
 
-/** Fold one or more domains into `intoId`: union roots/scopes, merge history, rebuild index. */
+/** Fold one or more domains into `intoId`: union paths, merge history, rebuild index. */
 export async function mergeDomains(ws: string, intoId: string, fromIds: string[]): Promise<MergeResult> {
   const domains = await readDomains(ws)
   const into = domains.find(domain => domain.id === intoId)
@@ -166,25 +159,15 @@ export async function mergeDomains(ws: string, intoId: string, fromIds: string[]
   const missing = sources.filter(id => !domains.some(domain => domain.id === id))
   if (missing.length > 0) return { ok: false, error: `没有领域 ${missing.join(', ')}` }
   const sourceRecords = sources.map(id => domains.find(domain => domain.id === id)!)
-  const otherOwners = sourceRecords.filter(domain => domain.owner !== into.owner).map(domain => domain.id)
 
-  const exceptions = [...new Set([
-    ...(into.exceptions ?? []),
-    ...sourceRecords.flatMap(domain => domain.exceptions ?? []),
-  ])]
   const record: DomainRecord = {
-    ...into,
-    roots: [...new Set([...into.roots, ...sourceRecords.flatMap(domain => domain.roots)])],
-    writeScopes: [...new Set([...into.writeScopes, ...sourceRecords.flatMap(domain => domain.writeScopes)])],
-    ...(exceptions.length > 0 ? { exceptions } : {}),
+    id: intoId,
+    paths: [...new Set([...into.paths, ...sourceRecords.flatMap(domain => domain.paths)])],
   }
-
-  const remaining = domains.filter(domain => !sources.includes(domain.id) && domain.id !== intoId)
-  const conflicts = scopeConflicts(remaining, record, ws)
-  if (conflicts.length > 0) return { ok: false, conflict: conflicts, error: formatConflicts(conflicts) }
-
   const archivedHistory = await appendMergedHistory(ws, intoId, sources)
-  const next = domains.filter(domain => !sources.includes(domain.id)).map(domain => domain.id === intoId ? record : domain)
+  const next = domains
+    .filter(domain => !sources.includes(domain.id))
+    .map(domain => domain.id === intoId ? record : domain)
   await writeDomains(ws, next)
   const index = await rebuildIndex(ws, next)
   return {
@@ -193,9 +176,6 @@ export async function mergeDomains(ws: string, intoId: string, fromIds: string[]
     merged: sources,
     docCount: index.docCount,
     archivedHistory,
-    ...(otherOwners.length > 0
-      ? { ownerNote: `注意：${otherOwners.join('、')} 的 owner 与 ${intoId} 不同，已保留 ${intoId} 的 owner ${into.owner}。` }
-      : {}),
   }
 }
 
@@ -213,7 +193,7 @@ export async function renameDomain(ws: string, fromId: string, toId: string): Pr
   const record = domains.find(domain => domain.id === fromId)
   if (!record) return { ok: false, error: `没有领域 ${fromId}` }
   if (domains.some(domain => domain.id === toId)) return { ok: false, error: `领域 ${toId} 已存在` }
-  const renamed: DomainRecord = { ...record, id: toId }
+  const renamed: DomainRecord = { id: toId, paths: record.paths }
   const next = domains.map(domain => domain.id === fromId ? renamed : domain)
   const source = historyFile(ws, fromId)
   const content = await readMaybe(source)

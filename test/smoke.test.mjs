@@ -14,6 +14,7 @@ import { readDomains, writeDomains } from '../lib/store.js'
 async function workspace() {
   const ws = await fs.mkdtemp(path.join(os.tmpdir(), 'evergreen-smoke-'))
   await fs.writeFile(path.join(ws, 'HOSTS.md'), '# hosts\n')
+  await fs.writeFile(path.join(ws, 'AGENTS.md'), '# instructions\n')
   await fs.mkdir(path.join(ws, 'docs'))
   await fs.writeFile(path.join(ws, 'docs', 'a.md'), '# a\n')
   await fs.writeFile(path.join(ws, 'docs', 'b.md'), '# b\n')
@@ -21,53 +22,47 @@ async function workspace() {
 }
 
 const DOMAINS = [
-  {
-    id: 'hosts',
-    owner: 'me',
-    roots: ['HOSTS.md'],
-    writeScopes: ['HOSTS.md'],
-    driveMode: 'session',
-  },
-  {
-    id: 'docs',
-    owner: 'me',
-    roots: ['docs'],
-    writeScopes: ['docs'],
-    driveMode: 'session',
-  },
+  { id: 'hosts', paths: ['HOSTS.md'] },
+  { id: 'docs', paths: ['docs'] },
 ]
 
-test('registry and index generation', async () => {
+test('registry and index generation, including legacy records', async () => {
   const ws = await workspace()
   await writeDomains(ws, DOMAINS)
   const domains = await readDomains(ws)
   assert.equal(domains.length, 2)
   const { docCount, markdown } = await rebuildIndex(ws, domains)
   assert.equal(docCount, 3)
-  assert.match(markdown, /\| docs \| me \|/)
+  assert.match(markdown, /\| docs \| `docs` \|/)
   assert.match(markdown, /`docs\/a\.md`/)
   const onDisk = await fs.readFile(path.join(ws, '.dsh', 'memory', 'index.md'), 'utf8')
   assert.equal(onDisk, markdown)
+
+  await fs.writeFile(
+    path.join(ws, '.dsh', 'memory', 'domains.json'),
+    JSON.stringify([{ id: 'legacy', owner: 'x', roots: ['docs'], writeScopes: ['docs'] }]),
+  )
+  const migrated = await readDomains(ws)
+  assert.deepEqual(migrated, [{ id: 'legacy', paths: ['docs'] }])
 })
 
-test('gate allows domain scopes and plugin state, refuses everything else', async () => {
+test('gate allows covered paths and plugin state, refuses uncovered and instructions', async () => {
   const ws = await workspace()
   assert.deepEqual(evaluateGate({ ws, domains: DOMAINS, targets: ['HOSTS.md'] }), { allow: true })
-  assert.deepEqual(
-    evaluateGate({ ws, domains: DOMAINS, targets: ['docs/a.md'] }),
-    { allow: true },
-  )
-  assert.deepEqual(
-    evaluateGate({ ws, domains: DOMAINS, targets: ['.dsh/memory/dreams.md'] }),
-    { allow: true },
-  )
-  const refused = evaluateGate({ ws, domains: DOMAINS, targets: ['notes/x.md'] })
-  assert.equal(refused.allow, false)
-  assert.match(refused.reasons[0], /notes\/x\.md 不在任何领域的写权内/)
+  assert.deepEqual(evaluateGate({ ws, domains: DOMAINS, targets: ['docs/a.md'] }), { allow: true })
+  assert.deepEqual(evaluateGate({ ws, domains: DOMAINS, targets: ['.dsh/memory/dreams.md'] }), { allow: true })
+
+  const uncovered = evaluateGate({ ws, domains: DOMAINS, targets: ['notes/x.md'] })
+  assert.equal(uncovered.allow, false)
+  assert.match(uncovered.reasons[0], /notes\/x\.md 还没有被任何领域覆盖/)
+
+  const instructions = evaluateGate({ ws, domains: DOMAINS, targets: ['AGENTS.md'] })
+  assert.equal(instructions.allow, false)
+  assert.match(instructions.reasons[0], /指令层/)
 
   const registry = evaluateGate({ ws, domains: DOMAINS, targets: ['.dsh/memory/domains.json'] })
   assert.equal(registry.allow, false)
-  assert.match(registry.reasons[0], /evergreen_register_domain/)
+  assert.match(registry.reasons[0], /evergreen_open_domain/)
 })
 
 test('gate reports another owner\'s Team claim as the reason', async () => {
@@ -78,12 +73,35 @@ test('gate reports another owner\'s Team claim as the reason', async () => {
   assert.match(refused.reasons[0], /任务 #7/)
 })
 
+test('open reuses coverage, opens only uncovered paths, and extends an explicit id', async () => {
+  const ws = await workspace()
+  const { openDomain } = await import('../lib/lifecycle.js')
+
+  const first = await openDomain(ws, ['HOSTS.md'])
+  assert.equal(first.created, true)
+  assert.equal(first.domain.id, 'hosts')
+  assert.deepEqual(first.domain.paths, ['HOSTS.md'])
+
+  const again = await openDomain(ws, ['HOSTS.md'])
+  assert.equal(again.created, false)
+  assert.deepEqual(again.ids, ['hosts'])
+
+  const partial = await openDomain(ws, ['HOSTS.md', 'docs/a.md'])
+  assert.equal(partial.created, true)
+  assert.deepEqual(partial.domain.paths, ['docs/a.md'])
+  assert.equal((await readDomains(ws)).length, 2)
+
+  const extended = await openDomain(ws, ['docs/b.md'], 'hosts')
+  assert.equal(extended.created, false)
+  assert.deepEqual(extended.domain.paths, ['HOSTS.md', 'docs/b.md'])
+})
+
 test('write proposal survives interception, lists, and applies', async () => {
   const ws = await workspace()
   const record = await createProposal(ws, {
     tool: 'write',
     target: 'notes/new.md',
-    reason: '不在写权内',
+    reason: '还没有被任何领域覆盖',
     args: { file_path: 'notes/new.md', content: '# new\n' },
   })
   const pending = await listProposals(ws)
@@ -105,7 +123,7 @@ test('edit proposal applies only while the old string still exists', async () =>
   const record = await createProposal(ws, {
     tool: 'edit',
     target: 'docs/a.md',
-    reason: '他域写入',
+    reason: '未覆盖',
     args: { file_path: 'docs/a.md', old_string: '# a', new_string: '# A' },
   })
   assert.equal((await applyProposal(ws, record.id)).ok, true)
@@ -114,7 +132,7 @@ test('edit proposal applies only while the old string still exists', async () =>
   const stale = await createProposal(ws, {
     tool: 'edit',
     target: 'docs/a.md',
-    reason: '他域写入',
+    reason: '未覆盖',
     args: { file_path: 'docs/a.md', old_string: '# gone', new_string: '# x' },
   })
   const failed = await applyProposal(ws, stale.id)
@@ -164,6 +182,7 @@ test('dream prompt is bounded and names the workspace', async () => {
   assert.match(prompt, /\/tmp\/example-ws/)
   assert.match(prompt, /≤3 分钟、≤50 条目/)
   assert.match(prompt, /dreams\.md/)
+  assert.match(prompt, /evergreen_merge_domains/)
   const deep = dreamPrompt(ws, [], true)
   assert.match(deep, /≤15 分钟、≤200 条目/)
   assert.match(deep, /还没有注册领域/)
@@ -214,46 +233,20 @@ test('team claims name the other owner and ignore own tasks', async () => {
   assert.equal(teamClaims({}, agent, ws, ['misc/a.md']).size, 0)
 })
 
-test('write scopes must be disjoint across domains', async () => {
+test('merging domains unions paths, merges history, and archives the sources', async () => {
   const ws = await workspace()
-  const { upsertDomain } = await import('../lib/lifecycle.js')
-  const first = await upsertDomain(ws, {
-    id: 'docs', owner: 'me', roots: ['docs'], writeScopes: ['docs'], driveMode: 'session',
-  })
-  assert.equal(first.created, true)
-
-  const nested = await upsertDomain(ws, {
-    id: 'a', owner: 'me', roots: ['docs/a.md'], writeScopes: ['docs/a.md'], driveMode: 'session',
-  })
-  assert.equal(nested.created, false)
-  assert.equal(nested.conflicts.length, 1)
-  assert.match(formatConflictText(nested.conflicts), /docs\/a\.md.*docs/)
-
-  const disjoint = await upsertDomain(ws, {
-    id: 'hosts', owner: 'me', roots: ['HOSTS.md'], writeScopes: ['HOSTS.md'], driveMode: 'session',
-  })
-  assert.equal(disjoint.created, true)
-})
-
-function formatConflictText(conflicts) {
-  return conflicts.map(c => `${c.scope} ${c.otherScope} ${c.other}`).join(';')
-}
-
-test('merging domains unions roots, merges history, and archives the sources', async () => {
-  const ws = await workspace()
-  const { upsertDomain, mergeDomains } = await import('../lib/lifecycle.js')
+  const { openDomain, mergeDomains } = await import('../lib/lifecycle.js')
   const { appendHistory } = await import('../lib/history.js')
-  await upsertDomain(ws, { id: 'docs', owner: 'me', roots: ['docs'], writeScopes: ['docs'], driveMode: 'session' })
-  await upsertDomain(ws, { id: 'hosts', owner: 'me', roots: ['HOSTS.md'], writeScopes: ['HOSTS.md'], driveMode: 'session' })
-  await upsertDomain(ws, { id: 'keep', owner: 'me', roots: ['notes'], writeScopes: ['notes'], driveMode: 'session' })
+  await openDomain(ws, ['docs'], 'docs')
+  await openDomain(ws, ['HOSTS.md'], 'hosts')
+  await openDomain(ws, ['notes'], 'keep')
   await appendHistory(ws, 'docs', 'docs/a.md', 'write')
   await appendHistory(ws, 'hosts', 'HOSTS.md', 'edit')
 
   const result = await mergeDomains(ws, 'keep', ['docs', 'hosts'])
   assert.equal(result.ok, true)
   assert.deepEqual(result.merged.sort(), ['docs', 'hosts'])
-  assert.deepEqual(result.record.roots.sort(), ['HOSTS.md', 'docs', 'notes'].sort())
-  assert.deepEqual(result.record.writeScopes.sort(), ['HOSTS.md', 'docs', 'notes'].sort())
+  assert.deepEqual(result.record.paths.sort(), ['HOSTS.md', 'docs', 'notes'].sort())
   assert.equal(result.archivedHistory.length, 2)
 
   const domains = await readDomains(ws)
@@ -270,28 +263,13 @@ test('merging domains unions roots, merges history, and archives the sources', a
   assert.equal(archive.length, 2)
   const index = await fs.readFile(path.join(ws, '.dsh', 'memory', 'index.md'), 'utf8')
   assert.match(index, /\| keep \|/)
-  assert.doesNotMatch(index, /\| docs \| me \|/)
-})
-
-test('merge refuses when the union would overlap a third domain', async () => {
-  const ws = await workspace()
-  const { mergeDomains } = await import('../lib/lifecycle.js')
-  await writeDomains(ws, [
-    { id: 'a', owner: 'me', roots: ['docs/a.md'], writeScopes: ['docs/a.md'], driveMode: 'session' },
-    { id: 'b', owner: 'me', roots: ['docs/b.md'], writeScopes: ['docs/b.md'], driveMode: 'session' },
-    { id: 'blocker', owner: 'me', roots: ['docs'], writeScopes: ['docs'], driveMode: 'session' },
-  ])
-  const result = await mergeDomains(ws, 'a', ['b'])
-  assert.equal(result.ok, false)
-  assert.ok(result.conflict.length >= 1)
-  assert.equal((await readDomains(ws)).length, 3)
 })
 
 test('rename moves the id and history; remove retires without deleting documents', async () => {
   const ws = await workspace()
-  const { upsertDomain, renameDomain, removeDomain } = await import('../lib/lifecycle.js')
+  const { openDomain, renameDomain, removeDomain } = await import('../lib/lifecycle.js')
   const { appendHistory } = await import('../lib/history.js')
-  await upsertDomain(ws, { id: 'docs', owner: 'me', roots: ['docs'], writeScopes: ['docs'], driveMode: 'session' })
+  await openDomain(ws, ['docs'], 'docs')
   await appendHistory(ws, 'docs', 'docs/a.md', 'write')
 
   const renamed = await renameDomain(ws, 'docs', 'knowledge')

@@ -5,8 +5,8 @@
     "zh": "常青"
   },
   "description": {
-    "en": "Domain-owned workspace memory, proposal-based writes, freshness hints, and a scheduled dream session.",
-    "zh": "按领域归属的工作区记忆、越权转提案、一行新鲜度提示，以及定时梦 session。"
+    "en": "Named areas, proposal-based writes, freshness hints, and a scheduled dream session that merges areas.",
+    "zh": "命名区域、未覆盖写入转提案、一行新鲜度提示，以及负责合并领域的定时梦 session。"
   },
   "metadata": {
     "categories": {
@@ -40,8 +40,8 @@
         "zh": "常青"
       },
       "description": {
-        "en": "Keep every session in one workspace on the same page. Domains own knowledge; out-of-scope writes become reviewable proposals; one-line freshness hints; a bounded, scheduled dream session. No ledger, no memory layer, no approval prompts.",
-        "zh": "让同一工作区的每个 session 始终在同一页上。领域拥有知识，越权写入转成可审阅提案，每步前一行新鲜度提示，定时梦 session 有界运行。没有账本、没有独立记忆层、不依赖审批弹窗。"
+        "en": "Keep every session in one workspace on the same page. Areas are named path sets opened on demand — no owners; writes to uncovered paths become reviewable proposals; one-line freshness hints; a bounded, scheduled dream session that merges duplicate areas. No ledger, no memory layer, no approval prompts.",
+        "zh": "让同一工作区的每个 session 始终在同一页上。领域就是随手开的命名路径组，没有 owner；未覆盖的写入转成可审阅提案；每步前一行新鲜度提示；定时梦 session 负责合并重复领域、归并事实。没有账本、没有独立记忆层、不依赖审批弹窗。"
       },
       "icon": "icons/dsh-evergreen.png",
       "author": "clarityai",

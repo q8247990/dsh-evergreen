@@ -117,7 +117,8 @@ export function installHooks(ctx: Context, config: EvergreenConfig): void {
       return {
         kind: 'deny',
         reason: `写入未执行：${reasons.join('；')}。已保存为提案 ${created.join('、')}`
-          + `（.dsh/memory/proposals/）。不要重试原写入；审阅后用 evergreen_apply_proposal 应用。`,
+          + `（.dsh/memory/proposals/）。不要重试原写入；审阅后用 evergreen_apply_proposal 应用，`
+          + `长期区域可先用 evergreen_open_domain 开领域。`,
       }
     }), 'dsh-evergreen: write scope gate')
   }

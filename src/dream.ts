@@ -47,18 +47,20 @@ export function dreamPrompt(ws: string, domains: DomainRecord[], deep: boolean):
     ? '≤15 分钟、≤200 条目（深睡）'
     : '≤3 分钟、≤50 条目（浅睡）'
   const domainList = domains.length > 0
-    ? domains.map(domain => `${domain.id}（${domain.roots.join(', ')}）`).join('；')
+    ? domains.map(domain => `${domain.id}（${domain.paths.join(', ')}）`).join('；')
     : '（还没有注册领域，先调用 evergreen_register_domain）'
   return [
     `你是 dsh-evergreen 的梦 session（${deep ? '深睡' : '浅睡'}）。工作区：${ws}`,
     '',
     '这次只做整理：不新增事实、不写业务代码、不做无关探索。步骤：',
-    '1. 调用 evergreen_domains 看领域；调用 evergreen_index 重建并读取索引。',
-    '2. 读 .dsh/memory/unfiled/（若存在，一事实一文件）与 .dsh/memory/history/ 的新增行。',
-    '3. 归并：把 unfiled 里仍成立的事实写进对应领域文档（先领域、后指令）。越权写入会自动转提案，不要绕过。',
-    '4. 修剪：超过 7 天或已被取代的条目移动到 .dsh/memory/archive/（保留，不删除）。',
-    '5. 再调用一次 evergreen_index 重建索引。',
-    '6. 覆盖写 .dsh/memory/dreams.md：本次归并了什么、遗留提案、下一步关注。只保留最新，不要读旧梦报。',
+    '1. 调用 evergreen_domains 看领域、调用 evergreen_index 重建并读取索引。',
+    '2. 归并领域：重叠的、重复的、只剩一两个文件且主题相同的，用 evergreen_merge_domains 合并；'
+      + '名字说不清的 evergreen_rename_domain；确实废弃的 evergreen_remove_domain。',
+    '3. 读 .dsh/memory/unfiled/（若存在，一事实一文件）与 .dsh/memory/history/ 的新增行。',
+    '4. 归并事实：把 unfiled 里仍成立的事实写进对应领域文档（先领域、后指令）。未覆盖的写入会自动转提案，不要绕过。',
+    '5. 修剪：超过 7 天或已被取代的条目移动到 .dsh/memory/archive/（保留，不删除）。',
+    '6. 再调用一次 evergreen_index 重建索引。',
+    '7. 覆盖写 .dsh/memory/dreams.md：本次归并了哪些领域/事实、遗留提案、下一步关注。只保留最新，不要读旧梦报。',
     '',
     `已有领域：${domainList}`,
     `预算：${budget}；超预算立即停止，并在 dreams.md 里说明停在哪一步。`,

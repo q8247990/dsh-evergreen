@@ -57,7 +57,7 @@ function annotate(task: TeamTask, domains: DomainRecord[], ws: string): string[]
   if (task.writeScopes.length === 0) return ['   · 未声明写权']
   return task.writeScopes.map((scope) => {
     const domain = domainForPath(domains, ws, path.resolve(ws, scope))
-    return `   · ${scope} → ${domain ? domain.id : '（未注册领域）'}`
+    return `   · ${scope} → ${domain ? domain.id : '（无领域）'}`
   })
 }
 
@@ -96,7 +96,7 @@ export function registerTeamsTool(ctx: Context): void {
         lines.push(...annotate(task, domains, ws))
       }
       const active = filtered.filter(task => task.status === 'pending' || task.status === 'in_progress').length
-      lines.unshift(`${filtered.length} 个任务（${active} 个待办）；${misaligned} 个写权未对齐领域。`)
+      lines.unshift(`${filtered.length} 个任务（${active} 个待办）；${misaligned} 个写权没有对应领域。`)
       return lines.join('\n')
     },
   })))

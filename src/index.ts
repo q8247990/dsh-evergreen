@@ -14,7 +14,7 @@ export const inject = ['tools']
 
 export const Config = z.object({
   hintEnabled: z.boolean().default(true).description('读前新鲜度提示'),
-  gateEnabled: z.boolean().default(true).description('领域写权之外的写入自动转提案'),
+  gateEnabled: z.boolean().default(true).description('没有被任何领域覆盖的写入自动转提案'),
   historyEnabled: z.boolean().default(true).description('领域内写入成功后追加 history 行'),
 })
 

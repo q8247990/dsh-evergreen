@@ -7,11 +7,29 @@ import type { DomainRecord } from './types.js'
 
 const DOMAINS_FILE = 'domains.json'
 
+function cleanPath(value: string): string {
+  return value.replace(/^\.\/+/, '').replace(/\/+$/, '')
+}
+
+/** Read one record, accepting the pre-0.2 shape (`roots` / `writeScopes`). */
+function normalizeDomain(raw: unknown): DomainRecord | undefined {
+  const record = raw as Record<string, unknown>
+  if (typeof record?.id !== 'string' || record.id.length === 0) return undefined
+  const collected = [
+    ...(Array.isArray(record.paths) ? record.paths : []),
+    ...(Array.isArray(record.roots) ? record.roots : []),
+    ...(Array.isArray(record.writeScopes) ? record.writeScopes : []),
+  ].filter((value): value is string => typeof value === 'string' && value.length > 0)
+  const paths = [...new Set(collected.map(cleanPath).filter(Boolean))]
+  return paths.length > 0 ? { id: record.id, paths } : undefined
+}
+
 export async function readDomains(ws: string): Promise<DomainRecord[]> {
   const file = path.join(memoryDir(ws), DOMAINS_FILE)
   try {
     const parsed: unknown = JSON.parse(await fs.readFile(file, 'utf8'))
-    return Array.isArray(parsed) ? (parsed as DomainRecord[]) : []
+    if (!Array.isArray(parsed)) return []
+    return parsed.map(normalizeDomain).filter((domain): domain is DomainRecord => domain !== undefined)
   } catch {
     return []
   }
@@ -24,9 +42,24 @@ export async function writeDomains(ws: string, domains: DomainRecord[]): Promise
   )
 }
 
-/** The first domain whose write scope covers `abs`, if any. */
+/**
+ * The most specific domain covering `abs` (longest matching path). Overlaps are
+ * legal — the dream merges them — so attribution has to be deterministic.
+ */
 export function domainForPath(domains: DomainRecord[], ws: string, abs: string): DomainRecord | undefined {
-  return domains.find(domain => domain.writeScopes.some(scope => isWithin(ws, abs, scope)))
+  let best: DomainRecord | undefined
+  let bestLength = -1
+  for (const domain of domains) {
+    for (const area of domain.paths) {
+      if (!isWithin(ws, abs, area)) continue
+      const length = path.resolve(ws, area).length
+      if (length > bestLength) {
+        best = domain
+        bestLength = length
+      }
+    }
+  }
+  return best
 }
 
 /** Replace a file without exposing partial content; same-directory rename is atomic. */

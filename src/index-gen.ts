@@ -15,8 +15,8 @@ interface DocEntry {
   mtimeMs: number
 }
 
-async function listMarkdown(ws: string, root: string, depth = 0): Promise<DocEntry[]> {
-  const abs = resolveInWorkspace(ws, root)
+async function listMarkdown(ws: string, area: string, depth = 0): Promise<DocEntry[]> {
+  const abs = resolveInWorkspace(ws, area)
   if (!abs) return []
   try {
     const stat = await fs.stat(abs)
@@ -60,12 +60,12 @@ export async function rebuildIndex(
   let docCount = 0
   for (const domain of domains) {
     const docs: DocEntry[] = []
-    for (const root of domain.roots) docs.push(...(await listMarkdown(ws, root)))
+    for (const area of domain.paths) docs.push(...(await listMarkdown(ws, area)))
     const unique = [...new Map(docs.map(doc => [doc.rel, doc])).values()]
     docCount += unique.length
     const latest = unique.reduce((max, doc) => Math.max(max, doc.mtimeMs), 0)
     rows.push(
-      `| ${domain.id} | ${domain.owner} | ${domain.roots.map(root => `\`${root}\``).join('<br>')} | ${
+      `| ${domain.id} | ${domain.paths.map(area => `\`${area}\``).join('<br>')} | ${
         unique.length > 0
           ? unique.slice(0, MAX_DOCS_PER_DOMAIN).map(doc => `\`${doc.rel}\``).join('<br>')
           : '—'
@@ -76,10 +76,10 @@ export async function rebuildIndex(
     '# Evergreen index',
     '',
     '> Generated from `.dsh/memory/domains.json` by dsh-evergreen — do not edit by hand.',
-    '> Rebuild with the `evergreen_index` tool; register domains with `evergreen_register_domain`.',
+    '> Rebuild with the `evergreen_index` tool; open areas with `evergreen_open_domain`.',
     '',
-    '| domain | owner | roots | docs | updated |',
-    '|---|---|---|---|---|',
+    '| domain | paths | docs | updated |',
+    '|---|---|---|---|',
     ...rows,
     '',
   ].join('\n')

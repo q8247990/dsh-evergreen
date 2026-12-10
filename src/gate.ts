@@ -1,9 +1,12 @@
-/** Which writes are inside a domain's write scope, and which must become proposals. */
+/** Which writes fall inside a named area, and which become reviewable proposals. */
 
 import path from 'node:path'
 import { displayPath, isInside, isWithin, memoryDir } from './paths.js'
 import { domainForPath } from './store.js'
 import type { DomainRecord } from './types.js'
+
+/** The instruction layer is human-curated: writes only ever become proposals. */
+const INSTRUCTIONS_FILE = 'AGENTS.md'
 
 /** One intercepted tool call and the workspace files it would touch. */
 export interface WriteIntent {
@@ -61,7 +64,15 @@ function memoryExempt(ws: string, abs: string): boolean {
   return path.basename(abs) !== 'domains.json'
 }
 
-/** Decide whether every in-workspace target is covered by a domain write scope. */
+function isInstructions(abs: string): boolean {
+  return path.basename(abs) === INSTRUCTIONS_FILE
+}
+
+/**
+ * Decide whether every in-workspace target is covered by a named area. Overlaps
+ * are legal; coverage only needs one domain. An uncovered target becomes a
+ * proposal — the shape that lets the dream consolidate unnamed corners later.
+ */
 export function evaluateGate(input: GateInput): GateOutcome {
   const { ws, domains, targets, claims } = input
   const reasons: string[] = []
@@ -70,16 +81,21 @@ export function evaluateGate(input: GateInput): GateOutcome {
     const abs = path.resolve(ws, target)
     if (!isInside(ws, abs)) continue
     if (memoryExempt(ws, abs)) continue
+    const rel = displayPath(ws, abs)
+    if (isInstructions(abs)) {
+      outOfScope.push(abs)
+      reasons.push(`${rel} 是指令层，写入只走提案`)
+      continue
+    }
     if (domainForPath(domains, ws, abs)) continue
     outOfScope.push(abs)
     const claim = claims?.get(abs)
-    const rel = displayPath(ws, abs)
     if (path.basename(abs) === 'domains.json' && isWithin(ws, abs, '.dsh/memory')) {
-      reasons.push(`${rel} 是领域注册表，请用 evergreen_register_domain 修改`)
+      reasons.push(`${rel} 是领域注册表，请用 evergreen_open_domain 修改`)
     } else if (claim) {
       reasons.push(`${rel} ${claim}`)
     } else {
-      reasons.push(`${rel} 不在任何领域的写权内`)
+      reasons.push(`${rel} 还没有被任何领域覆盖`)
     }
   }
   return outOfScope.length === 0 ? { allow: true } : { allow: false, reasons, outOfScope }
