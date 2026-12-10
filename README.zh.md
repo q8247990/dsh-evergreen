@@ -47,13 +47,14 @@ dsh --profile web --dump-config | grep dsh-evergreen
 在已经在用的工作区里，遇到一块区域就开一个：
 
 ```text
-调用 evergreen_open_domain：paths=["HOSTS.md"]
-调用 evergreen_open_domain：paths=["INFERENCE_STACK.md", "docs/inference"]
-调用 evergreen_open_domain：paths=["NAS.md", "NAS_OPENAPI.md"]
+调用 evergreen_open_domain：name="托管主机"，paths=["HOSTS.md"]
+调用 evergreen_open_domain：name="推理栈"，paths=["INFERENCE_STACK.md", "docs/inference"]
+调用 evergreen_open_domain：name="NAS 与访问通道"，paths=["NAS.md", "NAS_OPENAPI.md"]
 ```
 
-id 默认从第一个路径生成（`hosts`、`inference-stack`、`nas`），也可以显式传 `id`。开一条已经被覆盖的
-路径会直接复用现有领域，不会重复开。这会写入 `.dsh/memory/domains.json` 并生成
+名字必填，也是之后所有工具用的句柄：模型判断"这块区域是否已经存在"时读的就是它，
+所以要用能说明这块知识的词，没有 id。开一条已经被覆盖的路径会直接复用现有领域；新开时会列出
+相近领域，发现重复可以直接合并。这会写入 `.dsh/memory/domains.json` 并生成
 `.dsh/memory/index.md`。之后：
 
 - 写 `HOSTS.md` 或 `docs/inference/` 下的文件：直接成功；
@@ -101,10 +102,10 @@ id 默认从第一个路径生成（`hosts`、`inference-stack`、`nas`），也
 
 任何 session 都能开领域；没有 owner、没有指派。重复和重叠是允许的——梦会清理。
 
-- `evergreen_open_domain` — 开路径；传已有 `id` 表示把路径并进该领域；
-- `evergreen_merge_domains` — 把一到多个领域并进目标：路径取并集，历史以 `## 合并自 <id>` 追加、
+- `evergreen_open_domain` — 开路径；传已有名字表示把路径并进该领域；
+- `evergreen_merge_domains` — 把一到多个领域并进目标：路径取并集，历史以 `## 合并自 <name>` 追加、
   源历史归档，重建索引；
-- `evergreen_rename_domain` — 改 id，历史文件跟着改；
+- `evergreen_rename_domain` — 改名字，历史文件跟着改；
 - `evergreen_remove_domain` — 退役领域，文档原地保留、历史归档。
 
 不再有 `writeScopes` / `owner` 的拆分：一个领域的 `paths` 既是索引范围，也是写入覆盖范围。
@@ -137,7 +138,7 @@ Team 任务的 `writeScopes` 按设计只是建议。dsh-evergreen 读取它并�
 
 | 工具 | 用途 |
 |---|---|
-| `evergreen_open_domain` | 为路径开领域（已覆盖则复用，显式 id 则并入） |
+| `evergreen_open_domain` | 开/命名领域（同名并路径，全覆盖复用） |
 | `evergreen_domains` | 列出领域及其路径 |
 | `evergreen_index` | 重建 `.dsh/memory/index.md` |
 | `evergreen_merge_domains` | 合并领域（路径并集、历史合并） |
@@ -153,11 +154,11 @@ Team 任务的 `writeScopes` 按设计只是建议。dsh-evergreen 读取它并�
 
 ```text
 <workspace>/.dsh/memory/
-├── domains.json     # 注册表：id / paths
+├── domains.json     # 注册表：name / paths
 ├── index.md         # 生成物，不要手改
 ├── dream.json       # 本工作区唯一的梦任务
 ├── dreams.md        # 最新梦报（每次覆盖）
-├── history/<id>.md  # 只追加
+├── history/<name>.md # 只追加
 ├── history/archive/ # 合并/改名/移除后的历史
 ├── proposals/       # 每条被拦截的写入：<id>.json + <id>.md
 ├── unfiled/         # 一事实一文件，等梦归并

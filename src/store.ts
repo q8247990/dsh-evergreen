@@ -11,17 +11,22 @@ function cleanPath(value: string): string {
   return value.replace(/^\.\/+/, '').replace(/\/+$/, '')
 }
 
-/** Read one record, accepting the pre-0.2 shape (`roots` / `writeScopes`). */
+/** Read one record, accepting the pre-0.2 shape (`id` / `roots` / `writeScopes`). */
 function normalizeDomain(raw: unknown): DomainRecord | undefined {
   const record = raw as Record<string, unknown>
-  if (typeof record?.id !== 'string' || record.id.length === 0) return undefined
+  const name = typeof record?.name === 'string' && record.name.trim().length > 0
+    ? record.name.trim()
+    : typeof record?.id === 'string' && record.id.trim().length > 0
+      ? record.id.trim()
+      : undefined
+  if (!name) return undefined
   const collected = [
     ...(Array.isArray(record.paths) ? record.paths : []),
     ...(Array.isArray(record.roots) ? record.roots : []),
     ...(Array.isArray(record.writeScopes) ? record.writeScopes : []),
   ].filter((value): value is string => typeof value === 'string' && value.length > 0)
   const paths = [...new Set(collected.map(cleanPath).filter(Boolean))]
-  return paths.length > 0 ? { id: record.id, paths } : undefined
+  return paths.length > 0 ? { name, paths } : undefined
 }
 
 export async function readDomains(ws: string): Promise<DomainRecord[]> {

@@ -65,7 +65,7 @@ export async function rebuildIndex(
     docCount += unique.length
     const latest = unique.reduce((max, doc) => Math.max(max, doc.mtimeMs), 0)
     rows.push(
-      `| ${domain.id} | ${domain.paths.map(area => `\`${area}\``).join('<br>')} | ${
+      `| ${domain.name} | ${domain.paths.map(area => `\`${area}\``).join('<br>')} | ${
         unique.length > 0
           ? unique.slice(0, MAX_DOCS_PER_DOMAIN).map(doc => `\`${doc.rel}\``).join('<br>')
           : '—'

@@ -50,15 +50,16 @@ dsh --profile web --dump-config | grep dsh-evergreen
 In a workspace you already use, open the areas as you meet them:
 
 ```text
-Call evergreen_open_domain: paths=["HOSTS.md"]
-Call evergreen_open_domain: paths=["INFERENCE_STACK.md", "docs/inference"]
-Call evergreen_open_domain: paths=["NAS.md", "NAS_OPENAPI.md"]
+Call evergreen_open_domain: name="托管主机", paths=["HOSTS.md"]
+Call evergreen_open_domain: name="推理栈", paths=["INFERENCE_STACK.md", "docs/inference"]
+Call evergreen_open_domain: name="NAS 与访问通道", paths=["NAS.md", "NAS_OPENAPI.md"]
 ```
 
-Ids are derived from the first path (`hosts`, `inference-stack`, `nas`) unless you pass
-`id`. Opening a path that is already covered returns the existing area and creates
-nothing. That writes `.dsh/memory/domains.json` and builds `.dsh/memory/index.md`. From
-then on:
+The name is required and is the handle every later tool uses: it is what a model matches
+on when deciding whether an area already exists, so write it in words that describe the
+knowledge. There is no id. Opening a path that is already covered returns the existing
+area and creates nothing; a new area reports nearby areas so a duplicate can be merged.
+That writes `.dsh/memory/domains.json` and builds `.dsh/memory/index.md`. From then on:
 
 - writing `HOSTS.md` or anything under `docs/inference/` succeeds directly;
 - writing `notes/scratch.md` returns a denial whose content is saved under
@@ -110,10 +111,10 @@ Markdown, so a human can read, edit, or delete them.
 Any session may open an area; no owner, no assignment. Duplicates and overlaps are legal —
 the dream cleans them up.
 
-- `evergreen_open_domain` — open paths, or extend an area by passing its `id`;
+- `evergreen_open_domain` — open paths, or extend an area by passing its name;
 - `evergreen_merge_domains` — fold one or more areas into another: union paths, append the
-  sources' history under `## 合并自 <id>`, archive their history files, rebuild the index;
-- `evergreen_rename_domain` — rename the id; the history file follows;
+  sources' history under `## 合并自 <name>`, archive their history files, rebuild the index;
+- `evergreen_rename_domain` — rename the area; the history file follows;
 - `evergreen_remove_domain` — retire an area; documents stay, history is archived.
 
 There is no `writeScopes`/`owner` split any more: an area's `paths` are both what it
@@ -127,7 +128,7 @@ opens a fresh session in the same workspace. Its prompt is self-contained and bo
 
 - light sleep: ≤ 3 minutes, ≤ 50 entries; deep sleep: ≤ 15 minutes, ≤ 200 entries;
 - **merge areas**: overlapping, duplicate, or one-or-two-file areas with no distinct role;
-  rename unclear ids; retire dead ones;
+  rename unclear names; retire dead ones;
 - consolidate `.dsh/memory/unfiled/` into area docs (areas first, instructions only as proposals);
 - archive stale entries (never delete), rebuild the index;
 - overwrite `.dsh/memory/dreams.md` with the latest report only.
@@ -152,7 +153,7 @@ No new task concept is introduced: tasks, dependencies, and assignment stay in
 
 | Tool | Purpose |
 |---|---|
-| `evergreen_open_domain` | open an area for paths (reuses coverage, extends an explicit id) |
+| `evergreen_open_domain` | open/name an area (same name extends, full coverage reuses) |
 | `evergreen_domains` | list areas and their paths |
 | `evergreen_index` | rebuild `.dsh/memory/index.md` |
 | `evergreen_merge_domains` | fold areas into one (union paths, merge history) |
@@ -168,11 +169,11 @@ No new task concept is introduced: tasks, dependencies, and assignment stay in
 
 ```text
 <workspace>/.dsh/memory/
-├── domains.json     # registry: id / paths
+├── domains.json     # registry: name / paths
 ├── index.md         # generated; do not edit
 ├── dream.json       # the one dream task for this workspace
 ├── dreams.md        # latest dream report (overwritten each run)
-├── history/<id>.md  # append-only lines
+├── history/<name>.md # append-only lines
 ├── history/archive/ # merged/renamed/removed history
 ├── proposals/       # <id>.json + <id>.md per intercepted write
 ├── unfiled/         # one fact per file, consolidated by the dream

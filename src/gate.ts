@@ -1,6 +1,7 @@
 /** Which writes fall inside a named area, and which become reviewable proposals. */
 
 import path from 'node:path'
+import { nearbyDomains, formatNearby } from './nearby.js'
 import { displayPath, isInside, isWithin, memoryDir } from './paths.js'
 import { domainForPath } from './store.js'
 import type { DomainRecord } from './types.js'
@@ -95,7 +96,10 @@ export function evaluateGate(input: GateInput): GateOutcome {
     } else if (claim) {
       reasons.push(`${rel} ${claim}`)
     } else {
-      reasons.push(`${rel} 还没有被任何领域覆盖`)
+      const nearby = nearbyDomains(domains, rel)
+      reasons.push(nearby.length > 0
+        ? `${rel} 还没有被任何领域覆盖（相近：${formatNearby(nearby)}）`
+        : `${rel} 还没有被任何领域覆盖`)
     }
   }
   return outOfScope.length === 0 ? { allow: true } : { allow: false, reasons, outOfScope }

@@ -1,13 +1,13 @@
 /** Domain registry, proposals, and plugin configuration types. */
 
 /**
- * One named area of a workspace: a set of paths that the plugin indexes and
- * treats as writable. It is a collaboration boundary, not an ownership record:
- * any session may open one, and the dream consolidates duplicates later.
+ * One named area of a workspace: a semantic, human-readable name plus the paths
+ * it covers. The name is the handle every tool uses — there is no separate id —
+ * and it is what a model matches on when deciding whether an area already exists.
  */
 export interface DomainRecord {
-  /** Stable domain id, unique inside one workspace. */
-  id: string
+  /** Unique, natural-language name (any script). Also the history file label. */
+  name: string
   /** Workspace-relative files or directories covered by this area. */
   paths: string[]
 }

@@ -47,7 +47,7 @@ export function dreamPrompt(ws: string, domains: DomainRecord[], deep: boolean):
     ? '≤15 分钟、≤200 条目（深睡）'
     : '≤3 分钟、≤50 条目（浅睡）'
   const domainList = domains.length > 0
-    ? domains.map(domain => `${domain.id}（${domain.paths.join(', ')}）`).join('；')
+    ? domains.map(domain => `「${domain.name}」（${domain.paths.join(', ')}）`).join('；')
     : '（还没有注册领域，先调用 evergreen_register_domain）'
   return [
     `你是 dsh-evergreen 的梦 session（${deep ? '深睡' : '浅睡'}）。工作区：${ws}`,

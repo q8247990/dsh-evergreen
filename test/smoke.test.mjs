@@ -22,8 +22,8 @@ async function workspace() {
 }
 
 const DOMAINS = [
-  { id: 'hosts', paths: ['HOSTS.md'] },
-  { id: 'docs', paths: ['docs'] },
+  { name: '托管主机', paths: ['HOSTS.md'] },
+  { name: '文档', paths: ['docs'] },
 ]
 
 test('registry and index generation, including legacy records', async () => {
@@ -33,7 +33,7 @@ test('registry and index generation, including legacy records', async () => {
   assert.equal(domains.length, 2)
   const { docCount, markdown } = await rebuildIndex(ws, domains)
   assert.equal(docCount, 3)
-  assert.match(markdown, /\| docs \| `docs` \|/)
+  assert.match(markdown, /\| 文档 \| `docs` \|/)
   assert.match(markdown, /`docs\/a\.md`/)
   const onDisk = await fs.readFile(path.join(ws, '.dsh', 'memory', 'index.md'), 'utf8')
   assert.equal(onDisk, markdown)
@@ -43,7 +43,7 @@ test('registry and index generation, including legacy records', async () => {
     JSON.stringify([{ id: 'legacy', owner: 'x', roots: ['docs'], writeScopes: ['docs'] }]),
   )
   const migrated = await readDomains(ws)
-  assert.deepEqual(migrated, [{ id: 'legacy', paths: ['docs'] }])
+  assert.deepEqual(migrated, [{ name: 'legacy', paths: ['docs'] }])
 })
 
 test('gate allows covered paths and plugin state, refuses uncovered and instructions', async () => {
@@ -52,9 +52,13 @@ test('gate allows covered paths and plugin state, refuses uncovered and instruct
   assert.deepEqual(evaluateGate({ ws, domains: DOMAINS, targets: ['docs/a.md'] }), { allow: true })
   assert.deepEqual(evaluateGate({ ws, domains: DOMAINS, targets: ['.dsh/memory/dreams.md'] }), { allow: true })
 
-  const uncovered = evaluateGate({ ws, domains: DOMAINS, targets: ['notes/x.md'] })
+  const uncovered = evaluateGate({ ws, domains: DOMAINS, targets: ['docs-extra/x.md'] })
   assert.equal(uncovered.allow, false)
-  assert.match(uncovered.reasons[0], /notes\/x\.md 还没有被任何领域覆盖/)
+  assert.match(uncovered.reasons[0], /还没有被任何领域覆盖（相近：「文档」/)
+
+  const far = evaluateGate({ ws, domains: DOMAINS, targets: ['misc/x.md'] })
+  assert.equal(far.allow, false)
+  assert.match(far.reasons[0], /还没有被任何领域覆盖/)
 
   const instructions = evaluateGate({ ws, domains: DOMAINS, targets: ['AGENTS.md'] })
   assert.equal(instructions.allow, false)
@@ -73,27 +77,25 @@ test('gate reports another owner\'s Team claim as the reason', async () => {
   assert.match(refused.reasons[0], /任务 #7/)
 })
 
-test('open reuses coverage, opens only uncovered paths, and extends an explicit id', async () => {
+test('open creates by name, extends the same name, and reuses full coverage', async () => {
   const ws = await workspace()
   const { openDomain } = await import('../lib/lifecycle.js')
 
-  const first = await openDomain(ws, ['HOSTS.md'])
+  const first = await openDomain(ws, '托管主机', ['HOSTS.md'])
   assert.equal(first.created, true)
-  assert.equal(first.domain.id, 'hosts')
-  assert.deepEqual(first.domain.paths, ['HOSTS.md'])
+  assert.equal(first.domain.name, '托管主机')
 
-  const again = await openDomain(ws, ['HOSTS.md'])
-  assert.equal(again.created, false)
-  assert.deepEqual(again.ids, ['hosts'])
-
-  const partial = await openDomain(ws, ['HOSTS.md', 'docs/a.md'])
-  assert.equal(partial.created, true)
-  assert.deepEqual(partial.domain.paths, ['docs/a.md'])
-  assert.equal((await readDomains(ws)).length, 2)
-
-  const extended = await openDomain(ws, ['docs/b.md'], 'hosts')
+  const extended = await openDomain(ws, '托管主机', ['docs/a.md'])
   assert.equal(extended.created, false)
-  assert.deepEqual(extended.domain.paths, ['HOSTS.md', 'docs/b.md'])
+  assert.deepEqual(extended.domain.paths, ['HOSTS.md', 'docs/a.md'])
+
+  const covered = await openDomain(ws, '另一个名字', ['HOSTS.md', 'docs/a.md'])
+  assert.equal(covered.created, false)
+  assert.deepEqual(covered.coveredBy, ['托管主机'])
+
+  const nearby = await openDomain(ws, '主机备查', ['HOSTS_BACKUP.md'])
+  assert.equal(nearby.created, true)
+  assert.ok(nearby.nearby.some(item => item.domain.name === '托管主机'))
 })
 
 test('write proposal survives interception, lists, and applies', async () => {
@@ -183,6 +185,7 @@ test('dream prompt is bounded and names the workspace', async () => {
   assert.match(prompt, /≤3 分钟、≤50 条目/)
   assert.match(prompt, /dreams\.md/)
   assert.match(prompt, /evergreen_merge_domains/)
+  assert.match(prompt, /「文档」/)
   const deep = dreamPrompt(ws, [], true)
   assert.match(deep, /≤15 分钟、≤200 条目/)
   assert.match(deep, /还没有注册领域/)
@@ -233,53 +236,59 @@ test('team claims name the other owner and ignore own tasks', async () => {
   assert.equal(teamClaims({}, agent, ws, ['misc/a.md']).size, 0)
 })
 
-test('merging domains unions paths, merges history, and archives the sources', async () => {
+test('merging areas unions paths, merges history, and archives the sources', async () => {
   const ws = await workspace()
   const { openDomain, mergeDomains } = await import('../lib/lifecycle.js')
   const { appendHistory } = await import('../lib/history.js')
-  await openDomain(ws, ['docs'], 'docs')
-  await openDomain(ws, ['HOSTS.md'], 'hosts')
-  await openDomain(ws, ['notes'], 'keep')
-  await appendHistory(ws, 'docs', 'docs/a.md', 'write')
-  await appendHistory(ws, 'hosts', 'HOSTS.md', 'edit')
+  await openDomain(ws, '文档', ['docs'])
+  await openDomain(ws, '主机', ['HOSTS.md'])
+  await openDomain(ws, '备忘', ['notes'])
+  await appendHistory(ws, '文档', 'docs/a.md', 'write')
+  await appendHistory(ws, '主机', 'HOSTS.md', 'edit')
 
-  const result = await mergeDomains(ws, 'keep', ['docs', 'hosts'])
+  const result = await mergeDomains(ws, '备忘', ['文档', '主机'])
   assert.equal(result.ok, true)
-  assert.deepEqual(result.merged.sort(), ['docs', 'hosts'])
+  assert.deepEqual(result.merged.sort(), ['主机', '文档'].sort())
   assert.deepEqual(result.record.paths.sort(), ['HOSTS.md', 'docs', 'notes'].sort())
   assert.equal(result.archivedHistory.length, 2)
 
   const domains = await readDomains(ws)
   assert.equal(domains.length, 1)
-  assert.equal(domains[0].id, 'keep')
+  assert.equal(domains[0].name, '备忘')
 
-  const history = await fs.readFile(path.join(ws, '.dsh', 'memory', 'history', 'keep.md'), 'utf8')
-  assert.match(history, /合并自 docs/)
-  assert.match(history, /合并自 hosts/)
+  const history = await fs.readFile(path.join(ws, '.dsh', 'memory', 'history', '备忘.md'), 'utf8')
+  assert.match(history, /合并自 文档/)
+  assert.match(history, /合并自 主机/)
   assert.match(history, /docs\/a\.md/)
   assert.match(history, /HOSTS\.md/)
 
   const archive = await fs.readdir(path.join(ws, '.dsh', 'memory', 'history', 'archive'))
   assert.equal(archive.length, 2)
   const index = await fs.readFile(path.join(ws, '.dsh', 'memory', 'index.md'), 'utf8')
-  assert.match(index, /\| keep \|/)
+  assert.match(index, /\| 备忘 \|/)
 })
 
-test('rename moves the id and history; remove retires without deleting documents', async () => {
+test('rename moves the name and history; remove retires without deleting documents', async () => {
   const ws = await workspace()
   const { openDomain, renameDomain, removeDomain } = await import('../lib/lifecycle.js')
   const { appendHistory } = await import('../lib/history.js')
-  await openDomain(ws, ['docs'], 'docs')
-  await appendHistory(ws, 'docs', 'docs/a.md', 'write')
+  await openDomain(ws, '文档', ['docs'])
+  await appendHistory(ws, '文档', 'docs/a.md', 'write')
 
-  const renamed = await renameDomain(ws, 'docs', 'knowledge')
+  const renamed = await renameDomain(ws, '文档', '知识库')
   assert.equal(renamed.ok, true)
-  assert.equal((await readDomains(ws))[0].id, 'knowledge')
-  const history = await fs.readFile(path.join(ws, '.dsh', 'memory', 'history', 'knowledge.md'), 'utf8')
+  assert.equal((await readDomains(ws))[0].name, '知识库')
+  const history = await fs.readFile(path.join(ws, '.dsh', 'memory', 'history', '知识库.md'), 'utf8')
   assert.match(history, /docs\/a\.md/)
 
-  const removed = await removeDomain(ws, 'knowledge')
+  const removed = await removeDomain(ws, '知识库')
   assert.equal(removed.ok, true)
   assert.equal((await readDomains(ws)).length, 0)
   assert.ok((await fs.stat(path.join(ws, 'docs', 'a.md'))).isFile())
+})
+
+test('history filenames stay readable and safe for odd names', async () => {
+  const { historyLabel } = await import('../lib/label.js')
+  assert.equal(historyLabel('NAS 与访问通道'), 'NAS 与访问通道')
+  assert.match(historyLabel('a/b:c'), /^a-b-c-[0-9a-f]{6}$/)
 })

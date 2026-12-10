@@ -1,56 +1,68 @@
 # 领域：开、合、退役
 
-> 领域**不是**所有权实体，没有 owner，也没有“知识归属”。它就是一组命名路径：
-> 这块知识覆盖哪些文件、写哪里可以直落。任何 session 遇到新区域就开一个；梦定期把重复和重叠的合并掉。
+> 领域 = **一个自然语言名字 + 一组路径**。没有 owner、没有 id、没有知识归属。
+> 名字是唯一的句柄，也是模型判断“这块区域是否已存在”时读的东西；路径决定索引和写入覆盖。
+> 任何 session 遇到新区域就开一个；梦定期把重复和重叠的合并掉。
+
+## 为什么用名字而不是 id
+
+DSH 里没有向量检索，“检索”就是模型读 `evergreen_domains` 和索引。如果领域只有 `a1b2c3` 或
+`area-2` 这种 id，模型没法按词义判断它和眼前这块新区域是不是同一回事，于是不断新开——重复的
+根源就在这里。名字（`NAS 与访问通道`、`推理栈`）能直接参与语义匹配，`id` 不能。
+
+所以：**名字必填，且它是工具参数**。没有隐藏 id。
 
 ## 开
 
 ```text
-evergreen_open_domain(paths=["HOSTS.md"])
-evergreen_open_domain(paths=["NAS.md", "NAS_OPENAPI.md"])
-evergreen_open_domain(paths=["docs/inference"], id="inference")
+evergreen_open_domain(name="托管主机", paths=["HOSTS.md"])
+evergreen_open_domain(name="NAS 与访问通道", paths=["NAS.md", "NAS_OPENAPI.md"])
+evergreen_open_domain(name="推理栈", paths=["INFERENCE_STACK.md", "docs/inference"])
 ```
 
 规则：
 
+- `name` 必填、工作区内唯一、≤80 字符；用中文或英文都行，说清楚这块是什么；
 - `paths` 是文件或目录（工作区相对）；目录覆盖其下所有内容，索引最多扫两层；
-- 不传 `id` 时从第一个路径生成（`HOSTS.md` → `hosts`，`NAS_OPENAPI.md` → `nas-openapi`），
-  重名自动加 `-2`；
-- **已经被覆盖的路径不会重复开**：调用直接返回现有领域；
-- 传一个已存在的 `id` 表示“把这些路径并进这个领域”。
+- **同名 = 并路径**：名字已经存在就只把新路径并进去；
+- **全被覆盖 = 不开**：所有路径都已经被别的领域覆盖时，直接复用，不新建（名字不同会在返回里说明）；
+- **新开 = 给相近领域**：返回里列出按路径前缀/词元算出的相近领域，模型自己判断是否其实该并进去。
 
-什么时候开：你正要写一块还没有名字的地方，且它值得长期存在。不值得长期存在的写入，让它变成提案就好。
+什么时候开：你正要写一块还没有名字的地方，且它值得长期存在。临时写入让它变成提案就好。
 
-## 为什么会重复，以及怎么算
+## 相近领域怎么算
 
-多个 session 并发、或两个人对同一块区域用了不同名字，都会产生重复或重叠。**这是允许的**：
-覆盖判断只看“有没有领域覆盖”，历史记账取最长前缀（最具体的那个领域）。
+开新领域、以及写入被拒时，插件会按三样东西排序给出最多三个候选：
 
-重复不靠人去防，靠梦定期合并。
+1. 共同目录前缀（`docs/inference/...` 和 `docs/inference`）；
+2. 路径里共享的词元（`NAS.md` 与 `NAS_TROUBLESHOOTING.md` 共享 `nas`）；
+3. 名字里共享的词元。
+
+**只提示，不强制**。选哪个由模型决定；选错也没关系，梦会合并。
 
 ## 合
 
 该合的信号（任意两条）：
 
 1. 两个领域的路径互相包含或大量重叠；
-2. 名字已经说不清区别（`nas` 和 `nas2`）；
+2. 名字已经说不清区别（`NAS` 和 `NAS2`）；
 3. 一个领域只剩一两个文件，且和另一个领域总是一起读、一起改；
 4. 索引里同一批文档出现在两行。
 
 ```text
-evergreen_merge_domains(into="nas", from=["nas2", "nas-openapi"])
+evergreen_merge_domains(into="NAS 与访问通道", from=["NAS2", "NAS OpenAPI"])
 ```
 
 做：
 
 - 路径取并集，`from` 从注册表移除；
-- `from` 的历史正文追加进目标（`## 合并自 <id>`），源历史移入 `history/archive/`；
+- `from` 的历史正文追加进目标（`## 合并自 <name>`），源历史移入 `history/archive/`；
 - 重建索引。
 
 不做：
 
 - 不移动、不删除任何文档；
-- 不改 id（要改用 `evergreen_rename_domain`）；
+- 不改名字（要改用 `evergreen_rename_domain`）；
 - 不碰提案（提案记的是路径，合并后按新领域判定）；
 - 不碰 Team 任务（写权是 advisory，合并后用 `evergreen_teams` 复核）。
 
@@ -60,22 +72,22 @@ evergreen_merge_domains(into="nas", from=["nas2", "nas-openapi"])
 ## 改名
 
 ```text
-evergreen_rename_domain(from="nas-openapi", to="nas")
+evergreen_rename_domain(from="NAS", to="NAS 与访问通道")
 ```
 
-注册表与历史文件一起改名，旧历史归档一份；路径不变。
+注册表与历史文件一起改名；旧历史归档一份；路径不变。名字是句柄，改名后所有工具都用新名字。
 
 ## 拆与退役
 
-- **退役**：`evergreen_remove_domain(id="...")`——从注册表移除，文档原地保留，历史归档。
+- **退役**：`evergreen_remove_domain(name="...")`——从注册表移除，文档原地保留，历史归档。
 - **拆**：现在没有单独的 split 工具；做法是 `remove` 之后用 `open` 重开成两个（旧历史在
   `history/archive/`，需要交代来龙去脉时用 `evergreen_history` 补一条）。拆分不常发生，
   真需要频繁拆时再加工具。
 
 ## 梦负责什么
 
-梦的提示词里固定有一步：**合并重叠/重复的领域、改掉说不清的名字、退役废弃的领域**，然后再归并
-`unfiled` 与历史。也就是说，领域的“整洁”是周期性的后台工作，不需要每个 session 都做对。
+梦的提示词里固定有一步：**合并重叠/重复的领域、改掉说不清的名字、退役废弃的领域**，然后才归并
+`unfiled` 与历史。领域的整洁是周期性的后台工作，不需要每个 session 都做对。
 
 ## 别自欺
 

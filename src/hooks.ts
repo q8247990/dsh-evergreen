@@ -53,7 +53,7 @@ export function installHooks(ctx: Context, config: EvergreenConfig): void {
         const domain = domainForPath(domains, ws, abs)
         if (!domain) continue
         try {
-          await appendHistory(ws, domain.id, displayPath(ws, abs), intent.tool)
+          await appendHistory(ws, domain.name, displayPath(ws, abs), intent.tool)
         } catch {
           // History is best-effort; a failed append never fails the write.
         }

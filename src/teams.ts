@@ -57,7 +57,7 @@ function annotate(task: TeamTask, domains: DomainRecord[], ws: string): string[]
   if (task.writeScopes.length === 0) return ['   · 未声明写权']
   return task.writeScopes.map((scope) => {
     const domain = domainForPath(domains, ws, path.resolve(ws, scope))
-    return `   · ${scope} → ${domain ? domain.id : '（无领域）'}`
+    return `   · ${scope} → ${domain ? `「${domain.name}」` : '（无领域）'}`
   })
 }
 

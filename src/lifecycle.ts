@@ -1,87 +1,84 @@
-/** Domain lifecycle: open on demand, merge, rename, remove. */
+/** Domain lifecycle: open on demand, merge, rename, remove — keyed by name. */
 
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { rebuildIndex } from './index-gen.js'
+import { historyLabel } from './label.js'
+import { nearbyDomains, type Nearby } from './nearby.js'
 import { displayPath, memoryDir } from './paths.js'
 import { atomicWrite, domainForPath, readDomains, writeDomains } from './store.js'
 import { humanTime, stamp } from './time.js'
 import type { DomainRecord } from './types.js'
 
-/** Derive a readable id from the first uncovered path. */
-export function deriveDomainId(area: string): string {
-  const base = path.basename(area).replace(/\.md$/i, '')
-  const slug = base
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[^a-z0-9._-]+/g, '-')
-    .replace(/^[.-]+|[.-]+$/g, '')
-    .slice(0, 48)
-  return slug || 'area'
-}
-
-function uniqueId(domains: DomainRecord[], base: string): string {
-  let id = base
-  let suffix = 2
-  while (domains.some(domain => domain.id === id)) {
-    id = `${base}-${suffix}`
-    suffix += 1
-  }
-  return id
-}
-
 export interface OpenResult {
-  ids: string[]
+  names: string[]
   created: boolean
   domain?: DomainRecord
   docCount: number
+  /** Areas that look close to the uncovered paths, for the model to consider. */
+  nearby: Nearby[]
+  /** When no area was created because coverage already existed. */
+  coveredBy?: string[]
+}
+
+function mergeNearby(lists: Nearby[][]): Nearby[] {
+  const best = new Map<string, Nearby>()
+  for (const list of lists) {
+    for (const item of list) {
+      const current = best.get(item.domain.name)
+      if (!current || item.score > current.score) best.set(item.domain.name, item)
+    }
+  }
+  return [...best.values()].sort((a, b) => b.score - a.score).slice(0, 3)
 }
 
 /**
- * Open an area for the paths that no domain covers yet.
+ * Open an area by name.
  *
- * - Every path already covered by some domain: reuse those domains, create nothing.
- * - Some paths uncovered: open one domain for exactly the uncovered paths.
- * - `id` supplied: upsert that domain (explicit intent to extend it).
+ * - The name already exists: union the paths into it (explicit intent).
+ * - Every path is already covered: reuse those areas, create nothing.
+ * - Otherwise: create the area with the given paths, and report nearby areas.
  */
-export async function openDomain(ws: string, paths: string[], id?: string): Promise<OpenResult> {
+export async function openDomain(ws: string, name: string, paths: string[]): Promise<OpenResult> {
   const domains = await readDomains(ws)
 
-  if (id) {
-    const existing = domains.find(domain => domain.id === id)
-    const record: DomainRecord = {
-      id,
-      paths: [...new Set([...(existing?.paths ?? []), ...paths])],
-    }
-    const next = existing
-      ? domains.map(domain => domain.id === id ? record : domain)
-      : [...domains, record]
+  const existing = domains.find(domain => domain.name === name)
+  if (existing) {
+    const record: DomainRecord = { name, paths: [...new Set([...existing.paths, ...paths])] }
+    const next = domains.map(domain => domain.name === name ? record : domain)
     await writeDomains(ws, next)
     const index = await rebuildIndex(ws, next)
-    return { ids: [id], created: existing === undefined, domain: record, docCount: index.docCount }
+    return { names: [name], created: false, domain: record, docCount: index.docCount, nearby: [] }
   }
 
   const coveredBy = new Set<string>()
   const uncovered: string[] = []
   for (const area of paths) {
     const domain = domainForPath(domains, ws, area)
-    if (domain) coveredBy.add(domain.id)
+    if (domain) coveredBy.add(domain.name)
     else uncovered.push(area)
   }
   if (uncovered.length === 0) {
     const index = await rebuildIndex(ws, domains)
-    return { ids: [...coveredBy], created: false, docCount: index.docCount }
+    return {
+      names: [...coveredBy],
+      created: false,
+      docCount: index.docCount,
+      nearby: [],
+      coveredBy: [...coveredBy],
+    }
   }
 
-  const record: DomainRecord = { id: uniqueId(domains, deriveDomainId(uncovered[0]!)), paths: uncovered }
+  const nearby = mergeNearby(uncovered.map(area => nearbyDomains(domains, area)))
+  const record: DomainRecord = { name, paths }
   const next = [...domains, record]
   await writeDomains(ws, next)
   const index = await rebuildIndex(ws, next)
-  return { ids: [record.id], created: true, domain: record, docCount: index.docCount }
+  return { names: [name], created: true, domain: record, docCount: index.docCount, nearby }
 }
 
-function historyFile(ws: string, id: string): string {
-  return path.join(memoryDir(ws), 'history', `${id}.md`)
+function historyFile(ws: string, name: string): string {
+  return path.join(memoryDir(ws), 'history', `${historyLabel(name)}.md`)
 }
 
 function archiveDir(ws: string): string {
@@ -109,33 +106,33 @@ async function readMaybe(file: string): Promise<string | undefined> {
 }
 
 /** Move one history file into `history/archive/` under a deterministic name. */
-async function archiveHistory(ws: string, id: string, suffix: string): Promise<string> {
-  const source = historyFile(ws, id)
+async function archiveHistory(ws: string, name: string, suffix: string): Promise<string> {
+  const source = historyFile(ws, name)
   const content = await readMaybe(source)
-  const target = path.join(archiveDir(ws), `${id}-${suffix}-${stamp()}.md`)
+  const target = path.join(archiveDir(ws), `${historyLabel(name)}-${suffix}-${stamp()}.md`)
   await fs.mkdir(path.dirname(target), { recursive: true })
-  await atomicWrite(target, content ?? `# ${id}\n\n> 空历史，随 ${suffix} 归档。\n`)
+  await atomicWrite(target, content ?? `# ${name}\n\n> 空历史，随 ${suffix} 归档。\n`)
   if (content !== undefined) await fs.unlink(source)
   return target
 }
 
-async function appendMergedHistory(ws: string, intoId: string, fromIds: string[]): Promise<string[]> {
-  const target = historyFile(ws, intoId)
+async function appendMergedHistory(ws: string, into: string, from: string[]): Promise<string[]> {
+  const target = historyFile(ws, into)
   const existing = await readMaybe(target)
-  const header = existing ?? `# ${intoId} 变更记录\n\n> 只追加；由 dsh-evergreen 在领域内写入成功后记录。\n\n`
+  const header = existing ?? `# ${into} 变更记录\n\n> 只追加；由 dsh-evergreen 在领域内写入成功后记录。\n\n`
   const merged: string[] = []
-  for (const id of fromIds) {
-    const content = await readMaybe(historyFile(ws, id))
+  for (const name of from) {
+    const content = await readMaybe(historyFile(ws, name))
     if (content !== undefined) {
       const body = historyBody(content)
-      merged.push(`## 合并自 ${id} · ${humanTime()}\n${body.length > 0 ? `\n${body}\n` : ''}`)
+      merged.push(`## 合并自 ${name} · ${humanTime()}\n${body.length > 0 ? `\n${body}\n` : ''}`)
     }
   }
   const next = merged.length > 0 ? `${header.trimEnd()}\n\n${merged.join('\n')}\n` : header
   await atomicWrite(target, next)
   const archived: string[] = []
-  for (const id of fromIds) {
-    archived.push(await archiveHistory(ws, id, 'merged'))
+  for (const name of from) {
+    archived.push(await archiveHistory(ws, name, 'merged'))
   }
   return archived
 }
@@ -149,34 +146,28 @@ export interface MergeResult {
   archivedHistory?: string[]
 }
 
-/** Fold one or more domains into `intoId`: union paths, merge history, rebuild index. */
-export async function mergeDomains(ws: string, intoId: string, fromIds: string[]): Promise<MergeResult> {
+/** Fold one or more areas into `into`: union paths, merge history, rebuild index. */
+export async function mergeDomains(ws: string, into: string, from: string[]): Promise<MergeResult> {
   const domains = await readDomains(ws)
-  const into = domains.find(domain => domain.id === intoId)
-  if (!into) return { ok: false, error: `没有目标领域 ${intoId}` }
-  const sources = [...new Set(fromIds)].filter(id => id !== intoId)
+  const target = domains.find(domain => domain.name === into)
+  if (!target) return { ok: false, error: `没有领域「${into}」` }
+  const sources = [...new Set(from)].filter(name => name !== into)
   if (sources.length === 0) return { ok: false, error: '至少要给一个待合并领域（不能只给 into）' }
-  const missing = sources.filter(id => !domains.some(domain => domain.id === id))
-  if (missing.length > 0) return { ok: false, error: `没有领域 ${missing.join(', ')}` }
-  const sourceRecords = sources.map(id => domains.find(domain => domain.id === id)!)
+  const missing = sources.filter(name => !domains.some(domain => domain.name === name))
+  if (missing.length > 0) return { ok: false, error: `没有领域 ${missing.map(name => `「${name}」`).join('、')}` }
+  const sourceRecords = sources.map(name => domains.find(domain => domain.name === name)!)
 
   const record: DomainRecord = {
-    id: intoId,
-    paths: [...new Set([...into.paths, ...sourceRecords.flatMap(domain => domain.paths)])],
+    name: into,
+    paths: [...new Set([...target.paths, ...sourceRecords.flatMap(domain => domain.paths)])],
   }
-  const archivedHistory = await appendMergedHistory(ws, intoId, sources)
+  const archivedHistory = await appendMergedHistory(ws, into, sources)
   const next = domains
-    .filter(domain => !sources.includes(domain.id))
-    .map(domain => domain.id === intoId ? record : domain)
+    .filter(domain => !sources.includes(domain.name))
+    .map(domain => domain.name === into ? record : domain)
   await writeDomains(ws, next)
   const index = await rebuildIndex(ws, next)
-  return {
-    ok: true,
-    record,
-    merged: sources,
-    docCount: index.docCount,
-    archivedHistory,
-  }
+  return { ok: true, record, merged: sources, docCount: index.docCount, archivedHistory }
 }
 
 export interface RenameResult {
@@ -187,24 +178,23 @@ export interface RenameResult {
   docCount?: number
 }
 
-/** Rename one domain id; the history file follows the id. */
-export async function renameDomain(ws: string, fromId: string, toId: string): Promise<RenameResult> {
+/** Rename one area; the history file follows the name. */
+export async function renameDomain(ws: string, from: string, to: string): Promise<RenameResult> {
   const domains = await readDomains(ws)
-  const record = domains.find(domain => domain.id === fromId)
-  if (!record) return { ok: false, error: `没有领域 ${fromId}` }
-  if (domains.some(domain => domain.id === toId)) return { ok: false, error: `领域 ${toId} 已存在` }
-  const renamed: DomainRecord = { id: toId, paths: record.paths }
-  const next = domains.map(domain => domain.id === fromId ? renamed : domain)
-  const source = historyFile(ws, fromId)
+  const record = domains.find(domain => domain.name === from)
+  if (!record) return { ok: false, error: `没有领域「${from}」` }
+  if (domains.some(domain => domain.name === to)) return { ok: false, error: `领域「${to}」已存在` }
+  const renamed: DomainRecord = { name: to, paths: record.paths }
+  const next = domains.map(domain => domain.name === from ? renamed : domain)
+  const source = historyFile(ws, from)
   const content = await readMaybe(source)
   let archivedHistory: string | undefined
-  if (content !== undefined) {
-    const target = historyFile(ws, toId)
+  if (content !== undefined && historyLabel(from) !== historyLabel(to)) {
     const body = historyBody(content)
-    await atomicWrite(target, `# ${toId} 变更记录\n\n> 只追加；由 dsh-evergreen 在领域内写入成功后记录。\n\n${
+    await atomicWrite(historyFile(ws, to), `# ${to} 变更记录\n\n> 只追加；由 dsh-evergreen 在领域内写入成功后记录。\n\n${
       body.length > 0 ? `${body}\n` : ''
     }`)
-    archivedHistory = await archiveHistory(ws, fromId, `renamed-to-${toId}`)
+    archivedHistory = await archiveHistory(ws, from, `renamed-to-${historyLabel(to)}`)
   }
   await writeDomains(ws, next)
   const index = await rebuildIndex(ws, next)
@@ -219,13 +209,13 @@ export interface RemoveResult {
   docCount?: number
 }
 
-/** Retire one domain from the registry; its documents stay where they are. */
-export async function removeDomain(ws: string, id: string): Promise<RemoveResult> {
+/** Retire one area from the registry; its documents stay where they are. */
+export async function removeDomain(ws: string, name: string): Promise<RemoveResult> {
   const domains = await readDomains(ws)
-  const record = domains.find(domain => domain.id === id)
-  if (!record) return { ok: false, error: `没有领域 ${id}` }
-  const next = domains.filter(domain => domain.id !== id)
-  const archivedHistory = await archiveHistory(ws, id, 'removed')
+  const record = domains.find(domain => domain.name === name)
+  if (!record) return { ok: false, error: `没有领域「${name}」` }
+  const next = domains.filter(domain => domain.name !== name)
+  const archivedHistory = await archiveHistory(ws, name, 'removed')
   await writeDomains(ws, next)
   const index = await rebuildIndex(ws, next)
   return { ok: true, record, archivedHistory, docCount: index.docCount }
