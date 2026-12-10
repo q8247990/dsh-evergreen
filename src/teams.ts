@@ -27,7 +27,7 @@ function listTasks(ctx: any, agent: any): TeamTask[] | undefined {
 }
 
 /**
- * Describe Team tasks that claim an out-of-scope target for another owner.
+ * Describe Team tasks that claim an uncovered target for another owner.
  * Scopes are advisory, so a claim is a reason to file a proposal, not a hard lock.
  */
 export function teamClaims(
@@ -53,12 +53,19 @@ export function teamClaims(
   return claims
 }
 
-function annotate(task: TeamTask, domains: DomainRecord[], ws: string): string[] {
-  if (task.writeScopes.length === 0) return ['   · 未声明写权']
-  return task.writeScopes.map((scope) => {
+function annotate(
+  task: TeamTask,
+  domains: DomainRecord[],
+  ws: string,
+): { lines: string[]; missing: number } {
+  if (task.writeScopes.length === 0) return { lines: ['   · 未声明写权'], missing: 0 }
+  let missing = 0
+  const lines = task.writeScopes.map((scope) => {
     const domain = domainForPath(domains, ws, path.resolve(ws, scope))
+    if (!domain) missing += 1
     return `   · ${scope} → ${domain ? `「${domain.name}」` : '（无领域）'}`
   })
+  return { lines, missing }
 }
 
 /** Register `evergreen_teams`; only mounted when the Team service is present. */
@@ -88,12 +95,11 @@ export function registerTeamsTool(ctx: Context): void {
       let misaligned = 0
       const lines: string[] = []
       for (const task of filtered) {
-        for (const scope of task.writeScopes) {
-          if (!domainForPath(domains, ws, path.resolve(ws, scope))) misaligned += 1
-        }
+        const annotation = annotate(task, domains, ws)
+        misaligned += annotation.missing
         const owner = task.ownerName ?? task.ownerId ?? '未认领'
         lines.push(`#${task.id} [${task.status}] ${task.subject} — owner: ${owner}`)
-        lines.push(...annotate(task, domains, ws))
+        lines.push(...annotation.lines)
       }
       const active = filtered.filter(task => task.status === 'pending' || task.status === 'in_progress').length
       lines.unshift(`${filtered.length} 个任务（${active} 个待办）；${misaligned} 个写权没有对应领域。`)

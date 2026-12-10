@@ -210,6 +210,8 @@ Migrating means copying the directory. Registries written by 0.1.x (`roots` /
 - **No adjudication.** New facts overwrite old ones; history keeps timestamps.
 - **Dream is upstream of a Session-creating Host** (see above).
 - **Team scopes are advisory**; overlap produces proposals, not locks.
+- **`apply_patch` proposals are recorded, not replayed** — review and apply the patch by hand;
+  only `write` and `edit` proposals can be applied by the tool.
 
 ## Development
 

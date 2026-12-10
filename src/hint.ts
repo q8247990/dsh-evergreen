@@ -2,7 +2,7 @@
 
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { displayPath, isInside, workspaceOf } from './paths.js'
+import { displayPath, isInside } from './paths.js'
 import { clock } from './time.js'
 
 /** Session → (absolute file path → mtime at read time). Lives no longer than the session. */
@@ -39,12 +39,19 @@ function clip(text: string, max = 40): string {
 
 /** One line, at most 120 characters, never a diff. */
 export function formatHint(changes: Change[], total = changes.length): string {
-  const line = changes.length === 1 && total === 1
-    ? `[常青] ${changes[0]!.rel} 已在 ${changes[0]!.time} 更新；需要最新内容请重读。`
-    : `[常青] ${total} 个已读文件有更新：${changes.map(change => `${change.rel}(${change.time})`).join('、')}；请重读。`
+  const only = changes[0]!
+  if (changes.length === 1 && total === 1) {
+    const line = only.time === '已不存在'
+      ? `[常青] ${only.rel} 已不存在（可能被删除或移动）。`
+      : `[常青] ${only.rel} 已在 ${only.time} 更新；需要最新内容请重读。`
+    if (line.length <= 120) return line
+  }
+  const line = `[常青] ${total} 个已读文件有更新：${
+    changes.map(change => `${change.rel}(${change.time})`).join('、')
+  }；请重读。`
   if (line.length <= 120) return line
   const compact = total === 1
-    ? `[常青] ${clip(changes[0]!.rel, 24)} 已更新（${changes[0]!.time}）；请重读。`
+    ? `[常青] ${clip(only.rel, 24)} 已更新（${only.time}）；请重读。`
     : `[常青] ${total} 个已读文件有更新；需要最新内容请重读。`
   return compact.length <= 120 ? compact : '[常青] 已读文件有更新；需要最新内容请重读。'
 }
@@ -82,9 +89,4 @@ export async function takeHint(session: object, ws: string): Promise<string | un
 export function absoluteTarget(ws: string, target: string): string | undefined {
   const abs = path.resolve(ws, target)
   return isInside(ws, abs) ? abs : undefined
-}
-
-/** Workspace of an agent, for callers holding an Agent rather than an execution. */
-export function workspaceOfAgent(agent: any): string {
-  return workspaceOf({ agent })
 }

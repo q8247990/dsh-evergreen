@@ -67,6 +67,10 @@ test('gate allows covered paths and plugin state, refuses uncovered and instruct
   const registry = evaluateGate({ ws, domains: DOMAINS, targets: ['.dsh/memory/domains.json'] })
   assert.equal(registry.allow, false)
   assert.match(registry.reasons[0], /evergreen_open_domain/)
+
+  const empty = evaluateGate({ ws, domains: [], targets: ['notes/x.md'] })
+  assert.equal(empty.allow, false)
+  assert.match(empty.reasons[0], /还没有领域/)
 })
 
 test('gate reports another owner\'s Team claim as the reason', async () => {
@@ -120,6 +124,30 @@ test('write proposal survives interception, lists, and applies', async () => {
   assert.equal((await applyProposal(ws, record.id)).ok, false)
 })
 
+test('a proposal targeting AGENTS.md is never applied by the plugin', async () => {
+  const ws = await workspace()
+  const record = await createProposal(ws, {
+    tool: 'write',
+    target: 'AGENTS.md',
+    reason: '指令层，写入只走提案',
+    args: { file_path: 'AGENTS.md', content: '# changed\n' },
+  })
+  const result = await applyProposal(ws, record.id)
+  assert.equal(result.ok, false)
+  assert.match(result.error, /指令层/)
+  assert.equal(await fs.readFile(path.join(ws, 'AGENTS.md'), 'utf8'), '# instructions\n')
+})
+
+test('index counts a document once even when areas overlap', async () => {
+  const ws = await workspace()
+  const overlapping = [
+    { name: '文档', paths: ['docs'] },
+    { name: '单篇', paths: ['docs/a.md'] },
+  ]
+  const { docCount } = await rebuildIndex(ws, overlapping)
+  assert.equal(docCount, 2)
+})
+
 test('edit proposal applies only while the old string still exists', async () => {
   const ws = await workspace()
   const record = await createProposal(ws, {
@@ -158,7 +186,7 @@ test('freshness hint is one line under 120 characters', () => {
   assert.match(many, /9 个已读文件有更新/)
 
   const deleted = formatHint([{ rel: 'docs/gone.md', time: '已不存在' }])
-  assert.match(deleted, /已不存在/)
+  assert.equal(deleted, '[常青] docs/gone.md 已不存在（可能被删除或移动）。')
 })
 
 test('takeHint reports a changed read exactly once', async () => {
@@ -188,7 +216,7 @@ test('dream prompt is bounded and names the workspace', async () => {
   assert.match(prompt, /「文档」/)
   const deep = dreamPrompt(ws, [], true)
   assert.match(deep, /≤15 分钟、≤200 条目/)
-  assert.match(deep, /还没有注册领域/)
+  assert.match(deep, /还没有领域/)
 })
 
 test('dream scheduling is idempotent: create once, then edit the same task', async () => {
@@ -218,6 +246,38 @@ test('dream scheduling is idempotent: create once, then edit the same task', asy
   const stored = JSON.parse(await fs.readFile(path.join(ws, '.dsh', 'memory', 'dream.json'), 'utf8'))
   assert.equal(stored.everyHours, 6)
   assert.equal(stored.deep, true)
+})
+
+test('dream retries an edit after a schedule conflict instead of duplicating', async () => {
+  const ws = await workspace()
+  const { upsertDream } = await import('../lib/dream.js')
+  await fs.mkdir(path.join(ws, '.dsh', 'memory'), { recursive: true })
+  await fs.writeFile(
+    path.join(ws, '.dsh', 'memory', 'dream.json'),
+    JSON.stringify({ taskId: 'task-9', everyHours: 24, deep: false, title: '梦' }),
+  )
+  let views = 0
+  let edits = 0
+  let creates = 0
+  const schedule = {
+    async view() {
+      views += 1
+      return { id: 'task-9', updatedAt: `v${views}` }
+    },
+    async edit() {
+      edits += 1
+      return edits === 1 ? { code: 'schedule_conflict' } : { id: 'task-9' }
+    },
+    async create() {
+      creates += 1
+      return { id: 'new' }
+    },
+  }
+  const result = await upsertDream(schedule, ws, 'session-1', { everyHours: 6, deep: false, title: '梦' }, [])
+  assert.deepEqual(result, { taskId: 'task-9', created: false })
+  assert.equal(views, 2)
+  assert.equal(edits, 2)
+  assert.equal(creates, 0)
 })
 
 test('team claims name the other owner and ignore own tasks', async () => {

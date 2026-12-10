@@ -6,6 +6,11 @@ import { historyLabel } from './label.js'
 import { memoryDir } from './paths.js'
 import { humanTime } from './time.js'
 
+/** Shared header for a domain's append-only history file. */
+export function historyHeader(name: string): string {
+  return `# ${name} 变更记录\n\n> 只追加；由 dsh-evergreen 在领域内写入成功后记录。\n\n`
+}
+
 async function appendLine(ws: string, domain: string, line: string): Promise<void> {
   const dir = path.join(memoryDir(ws), 'history')
   const file = path.join(dir, `${historyLabel(domain)}.md`)
@@ -14,7 +19,7 @@ async function appendLine(ws: string, domain: string, line: string): Promise<voi
   try {
     await fs.stat(file)
   } catch {
-    header = `# ${domain} 变更记录\n\n> 只追加；由 dsh-evergreen 在领域内写入成功后记录。\n\n`
+    header = historyHeader(domain)
   }
   await fs.appendFile(file, `${header}${line}\n`, 'utf8')
 }

@@ -7,15 +7,9 @@ import { registerDreamTool } from './dream.js'
 import { appendHistoryNote } from './history.js'
 import { formatNearby } from './nearby.js'
 import { displayPath, isInside } from './paths.js'
-import { applyProposal, listProposals, proposalsDir } from './proposals.js'
+import { applyProposal, listProposals, proposalsDir, readProposal } from './proposals.js'
 import { rebuildIndex } from './index-gen.js'
-import {
-  archiveDisplay,
-  mergeDomains,
-  openDomain,
-  removeDomain,
-  renameDomain,
-} from './lifecycle.js'
+import { mergeDomains, openDomain, removeDomain, renameDomain } from './lifecycle.js'
 import { domainForPath, readDomains } from './store.js'
 import { registerTeamsTool } from './teams.js'
 
@@ -44,7 +38,7 @@ function cleanName(value: string): string | undefined {
 }
 
 /** Register every tool whose service is always available; dreams and teams mount on demand. */
-export function registerTools(ctx: Context, config: { hintEnabled: boolean }): void {
+export function registerTools(ctx: Context): void {
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'evergreen_open_domain',
     description:
@@ -82,8 +76,10 @@ export function registerTools(ctx: Context, config: { hintEnabled: boolean }): v
         if (result.domain) {
           return `已把 ${paths.join(', ')} 并入领域「${result.domain.name}」；索引 ${result.docCount} 篇文档。`
         }
-        const covered = (result.coveredBy ?? result.names).map(item => `「${item}」`).join('、')
-        return `这些路径已由 ${covered} 覆盖，未新开（你给的名字「${name}」未使用）。`
+        const covered = (result.coveredBy ?? []).map(item => `「${item}」`).join('、')
+        return covered.length > 0
+          ? `这些路径已由 ${covered} 覆盖，未新开（你给的名字「${name}」未使用）。`
+          : '这些路径已被现有领域覆盖，未新开。'
       }
       const nearby = formatNearby(result.nearby)
       return `已开领域「${name}」：${result.domain!.paths.join(', ')}；索引 ${result.docCount} 篇文档。`
@@ -126,7 +122,7 @@ export function registerTools(ctx: Context, config: { hintEnabled: boolean }): v
       if (args.from.includes(args.into)) return 'from 不能包含 into。'
       const result = await mergeDomains(ws, args.into, args.from)
       if (!result.ok || !result.record) return `合并失败：${result.error}`
-      const archived = (result.archivedHistory ?? []).map(file => archiveDisplay(ws, file)).join('、')
+      const archived = (result.archivedHistory ?? []).map(file => displayPath(ws, file)).join('、')
       return `已把 ${result.merged?.map(name => `「${name}」`).join('、')} 并进「${result.record.name}」：`
         + `${result.record.paths.join(', ')}；索引 ${result.docCount} 篇文档。`
         + (archived.length > 0 ? `历史已归档：${archived}。` : '')
@@ -147,7 +143,7 @@ export function registerTools(ctx: Context, config: { hintEnabled: boolean }): v
       if (!to) return '新名字不能为空、不能超过 80 字符、不能含控制字符。'
       const result = await renameDomain(ws, args.from, to)
       if (!result.ok || !result.record) return `重命名失败：${result.error}`
-      const archived = result.archivedHistory ? archiveDisplay(ws, result.archivedHistory) : ''
+      const archived = result.archivedHistory ? displayPath(ws, result.archivedHistory) : ''
       return `已把领域「${args.from}」重命名为「${result.record.name}」；索引 ${result.docCount} 篇文档。`
         + (archived ? `旧历史归档在 ${archived}。` : '')
     },
@@ -166,7 +162,7 @@ export function registerTools(ctx: Context, config: { hintEnabled: boolean }): v
       const ws = readAgentWorkspace(exec)
       const result = await removeDomain(ws, args.name)
       if (!result.ok || !result.record) return `移除失败：${result.error}`
-      const archived = result.archivedHistory ? archiveDisplay(ws, result.archivedHistory) : ''
+      const archived = result.archivedHistory ? displayPath(ws, result.archivedHistory) : ''
       return `已移除领域「${args.name}」；文档保留在原路径，索引 ${result.docCount} 篇文档。`
         + (archived ? `历史归档在 ${archived}。` : '')
     },
@@ -221,8 +217,7 @@ export function registerTools(ctx: Context, config: { hintEnabled: boolean }): v
     async execute(args, exec) {
       const ws = readAgentWorkspace(exec)
       const domains = await readDomains(ws)
-      const all = await listProposals(ws)
-      const record = all.find(item => item.id === args.id)
+      const record = await readProposal(ws, args.id)
       if (!record) return `没有提案 ${args.id}（见 ${displayPath(ws, proposalsDir(ws))}）`
       const abs = path.resolve(ws, record.target)
       const covered = domainForPath(domains, ws, abs) !== undefined

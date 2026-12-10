@@ -2,16 +2,16 @@
 
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { historyHeader } from './history.js'
 import { rebuildIndex } from './index-gen.js'
 import { historyLabel } from './label.js'
 import { nearbyDomains, type Nearby } from './nearby.js'
-import { displayPath, memoryDir } from './paths.js'
+import { memoryDir } from './paths.js'
 import { atomicWrite, domainForPath, readDomains, writeDomains } from './store.js'
 import { humanTime, stamp } from './time.js'
 import type { DomainRecord } from './types.js'
 
 export interface OpenResult {
-  names: string[]
   created: boolean
   domain?: DomainRecord
   docCount: number
@@ -45,10 +45,14 @@ export async function openDomain(ws: string, name: string, paths: string[]): Pro
   const existing = domains.find(domain => domain.name === name)
   if (existing) {
     const record: DomainRecord = { name, paths: [...new Set([...existing.paths, ...paths])] }
+    if (record.paths.length === existing.paths.length) {
+      const index = await rebuildIndex(ws, domains)
+      return { created: false, domain: existing, docCount: index.docCount, nearby: [] }
+    }
     const next = domains.map(domain => domain.name === name ? record : domain)
     await writeDomains(ws, next)
     const index = await rebuildIndex(ws, next)
-    return { names: [name], created: false, domain: record, docCount: index.docCount, nearby: [] }
+    return { created: false, domain: record, docCount: index.docCount, nearby: [] }
   }
 
   const coveredBy = new Set<string>()
@@ -61,7 +65,6 @@ export async function openDomain(ws: string, name: string, paths: string[]): Pro
   if (uncovered.length === 0) {
     const index = await rebuildIndex(ws, domains)
     return {
-      names: [...coveredBy],
       created: false,
       docCount: index.docCount,
       nearby: [],
@@ -74,7 +77,7 @@ export async function openDomain(ws: string, name: string, paths: string[]): Pro
   const next = [...domains, record]
   await writeDomains(ws, next)
   const index = await rebuildIndex(ws, next)
-  return { names: [name], created: true, domain: record, docCount: index.docCount, nearby }
+  return { created: true, domain: record, docCount: index.docCount, nearby }
 }
 
 function historyFile(ws: string, name: string): string {
@@ -86,7 +89,7 @@ function archiveDir(ws: string): string {
 }
 
 /** Drop the generated header so merged history bodies concatenate cleanly. */
-export function historyBody(text: string): string {
+function historyBody(text: string): string {
   const lines = text.split('\n')
   let start = 0
   while (start < lines.length) {
@@ -119,7 +122,7 @@ async function archiveHistory(ws: string, name: string, suffix: string): Promise
 async function appendMergedHistory(ws: string, into: string, from: string[]): Promise<string[]> {
   const target = historyFile(ws, into)
   const existing = await readMaybe(target)
-  const header = existing ?? `# ${into} 变更记录\n\n> 只追加；由 dsh-evergreen 在领域内写入成功后记录。\n\n`
+  const header = existing ?? historyHeader(into)
   const merged: string[] = []
   for (const name of from) {
     const content = await readMaybe(historyFile(ws, name))
@@ -189,12 +192,12 @@ export async function renameDomain(ws: string, from: string, to: string): Promis
   const source = historyFile(ws, from)
   const content = await readMaybe(source)
   let archivedHistory: string | undefined
-  if (content !== undefined && historyLabel(from) !== historyLabel(to)) {
+  if (content !== undefined) {
     const body = historyBody(content)
-    await atomicWrite(historyFile(ws, to), `# ${to} 变更记录\n\n> 只追加；由 dsh-evergreen 在领域内写入成功后记录。\n\n${
-      body.length > 0 ? `${body}\n` : ''
-    }`)
-    archivedHistory = await archiveHistory(ws, from, `renamed-to-${historyLabel(to)}`)
+    await atomicWrite(historyFile(ws, to), `${historyHeader(to)}${body.length > 0 ? `${body}\n` : ''}`)
+    if (historyLabel(from) !== historyLabel(to)) {
+      archivedHistory = await archiveHistory(ws, from, `renamed-to-${historyLabel(to)}`)
+    }
   }
   await writeDomains(ws, next)
   const index = await rebuildIndex(ws, next)
@@ -219,9 +222,4 @@ export async function removeDomain(ws: string, name: string): Promise<RemoveResu
   await writeDomains(ws, next)
   const index = await rebuildIndex(ws, next)
   return { ok: true, record, archivedHistory, docCount: index.docCount }
-}
-
-/** Workspace-relative display of an archive path, for tool output. */
-export function archiveDisplay(ws: string, file: string): string {
-  return displayPath(ws, file)
 }

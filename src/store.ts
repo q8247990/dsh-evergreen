@@ -71,12 +71,17 @@ export function domainForPath(domains: DomainRecord[], ws: string, abs: string):
 export async function atomicWrite(file: string, data: string): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true })
   const tmp = `${file}.tmp-${process.pid}-${Date.now()}`
-  const handle = await fs.open(tmp, 'w')
   try {
-    await handle.writeFile(data, 'utf8')
-    await handle.sync()
-  } finally {
-    await handle.close()
+    const handle = await fs.open(tmp, 'w')
+    try {
+      await handle.writeFile(data, 'utf8')
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    await fs.rename(tmp, file)
+  } catch (error) {
+    await fs.rm(tmp, { force: true }).catch(() => {})
+    throw error
   }
-  await fs.rename(tmp, file)
 }

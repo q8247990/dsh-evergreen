@@ -6,7 +6,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-schedule'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { memoryDir } from './paths.js'
-import { atomicWrite } from './store.js'
+import { atomicWrite, readDomains } from './store.js'
 import type { DomainRecord } from './types.js'
 
 const DREAM_FILE = 'dream.json'
@@ -48,7 +48,7 @@ export function dreamPrompt(ws: string, domains: DomainRecord[], deep: boolean):
     : '≤3 分钟、≤50 条目（浅睡）'
   const domainList = domains.length > 0
     ? domains.map(domain => `「${domain.name}」（${domain.paths.join(', ')}）`).join('；')
-    : '（还没有注册领域，先调用 evergreen_register_domain）'
+    : '（还没有领域，先调用 evergreen_open_domain）'
   return [
     `你是 dsh-evergreen 的梦 session（${deep ? '深睡' : '浅睡'}）。工作区：${ws}`,
     '',
@@ -93,18 +93,21 @@ export async function upsertDream(
   const target = { kind: 'new' as const, create: { cwd: ws } }
   const previous = await readDream(ws)
   if (previous) {
-    const viewed = await schedule.view({ id: previous.taskId as never })
-    if (!('code' in viewed)) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const viewed = await schedule.view({ id: previous.taskId as never })
+      if ('code' in viewed) break
       const edited = await schedule.edit({
         id: viewed.id as never,
         action: 'update',
         patch: { title: options.title, prompt, timing, target },
         expectedUpdatedAt: viewed.updatedAt ?? null,
       })
-      if (!('code' in edited) || edited.code !== 'schedule_not_found') {
+      if (!('code' in edited)) {
         await record(ws, { ...options, taskId: String(viewed.id) })
         return { taskId: String(viewed.id), created: false }
       }
+      if (edited.code !== 'schedule_conflict') break
+      if (attempt === 1) throw new Error('梦任务正在被并发修改，未更新；请稍后重试')
     }
   }
   const created = await schedule.create(
@@ -149,7 +152,6 @@ export function registerDreamTool(ctx: Context): void {
       const agent = exec.agent
       if (!agent) return 'evergreen_dream 需要一个会话上下文。'
       const ws = agent.session.header.cwd ?? process.cwd()
-      const { readDomains } = await import('./store.js')
       const domains = await readDomains(ws)
       const everyHours = Math.max(1, args.everyHours ?? 24)
       const options: DreamOptions = {

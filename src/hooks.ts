@@ -13,13 +13,9 @@ import { domainForPath, readDomains } from './store.js'
 import { teamClaims } from './teams.js'
 import type { EvergreenConfig } from './types.js'
 
-const READ_TOOLS = new Set(['read'])
-const WRITE_TOOLS = new Set(['write', 'edit', 'apply_patch'])
-
-function toolTarget(exec: any): string | undefined {
-  const args = exec?.arguments
-  if (typeof args?.file_path === 'string') return args.file_path
-  return undefined
+function filePathOf(exec: any): string | undefined {
+  const target = exec?.arguments?.file_path
+  return typeof target === 'string' ? target : undefined
 }
 
 export function installHooks(ctx: Context, config: EvergreenConfig): void {
@@ -30,8 +26,8 @@ export function installHooks(ctx: Context, config: EvergreenConfig): void {
     const session = exec.agent?.session
     if (!session) return decision
     const ws = workspaceOf(exec)
-    if (READ_TOOLS.has(exec.name)) {
-      const target = toolTarget(exec)
+    if (exec.name === 'read') {
+      const target = filePathOf(exec)
       const abs = target ? absoluteTarget(ws, target) : undefined
       if (!abs) return decision
       try {
@@ -41,10 +37,9 @@ export function installHooks(ctx: Context, config: EvergreenConfig): void {
       }
       return decision
     }
-    if (WRITE_TOOLS.has(exec.name)) {
-      const intent = writeIntentOf(exec.name, exec.arguments)
-      if (!intent) return decision
-      const domains = await readDomains(ws)
+    const intent = writeIntentOf(exec.name, exec.arguments)
+    if (intent) {
+      const domains = config.historyEnabled ? await readDomains(ws) : []
       for (const target of intent.targets) {
         const abs = absoluteTarget(ws, target)
         if (!abs) continue
@@ -79,7 +74,7 @@ export function installHooks(ctx: Context, config: EvergreenConfig): void {
     }), 'dsh-evergreen: freshness hint')
   }
 
-  // 3) Write routing: outside every domain write scope a call becomes a proposal,
+  // 3) Write routing: a call to a path no domain covers becomes a proposal,
   //    never a silent write and never an approval prompt.
   if (config.gateEnabled) {
     ctx.effect(() => ctx.on('tools/pre-execute', async (exec, next) => {
@@ -87,7 +82,6 @@ export function installHooks(ctx: Context, config: EvergreenConfig): void {
       if (!intent) return next()
       const ws = workspaceOf(exec)
       const domains = await readDomains(ws)
-      if (domains.length === 0) return next()
       const claims = teamClaims(ctx, exec.agent, ws, intent.targets)
       const outcome = evaluateGate({ ws, domains, targets: intent.targets, claims })
       if (outcome.allow) return next()
@@ -96,7 +90,7 @@ export function installHooks(ctx: Context, config: EvergreenConfig): void {
       const created: string[] = []
       const reasons: string[] = []
       for (const [index, abs] of outcome.outOfScope.entries()) {
-        const reason = outcome.reasons[index] ?? '目标不在任何领域的写权内'
+        const reason = outcome.reasons[index] ?? '目标未被任何领域覆盖'
         try {
           const record = await createProposal(ws, {
             tool: intent.tool,
@@ -106,7 +100,7 @@ export function installHooks(ctx: Context, config: EvergreenConfig): void {
           })
           created.push(record.id)
         } catch {
-          reasons.push(`${displayPath(ws, abs)} 不在写权内，且提案落盘失败`)
+          reasons.push(`${displayPath(ws, abs)} 未被任何领域覆盖，且提案落盘失败`)
           continue
         }
         reasons.push(reason)

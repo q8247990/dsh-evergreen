@@ -21,7 +21,7 @@ export interface ProposalRecord {
   /** Workspace-relative target path. */
   target: string
   reason: string
-  status: 'pending' | 'applied' | 'rejected'
+  status: 'pending' | 'applied'
   /** Original tool arguments, enough to replay the write. */
   args: Record<string, unknown>
   appliedAt?: string

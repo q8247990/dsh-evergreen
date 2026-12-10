@@ -24,7 +24,7 @@ export function apply(ctx: Context, config: Partial<EvergreenConfig> = {}): void
     gateEnabled: config.gateEnabled ?? true,
     historyEnabled: config.historyEnabled ?? true,
   }
-  registerTools(ctx, settings)
+  registerTools(ctx)
   installHooks(ctx, settings)
 }
 

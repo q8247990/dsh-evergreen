@@ -2,7 +2,7 @@
 
 import path from 'node:path'
 import { nearbyDomains, formatNearby } from './nearby.js'
-import { displayPath, isInside, isWithin, memoryDir } from './paths.js'
+import { displayPath, isInside, memoryDir } from './paths.js'
 import { domainForPath } from './store.js'
 import type { DomainRecord } from './types.js'
 
@@ -65,7 +65,7 @@ function memoryExempt(ws: string, abs: string): boolean {
   return path.basename(abs) !== 'domains.json'
 }
 
-function isInstructions(abs: string): boolean {
+export function isInstructions(abs: string): boolean {
   return path.basename(abs) === INSTRUCTIONS_FILE
 }
 
@@ -88,13 +88,18 @@ export function evaluateGate(input: GateInput): GateOutcome {
       reasons.push(`${rel} 是指令层，写入只走提案`)
       continue
     }
+    if (abs === path.resolve(memoryDir(ws), 'domains.json')) {
+      outOfScope.push(abs)
+      reasons.push(`${rel} 是领域注册表，请用 evergreen_open_domain 修改`)
+      continue
+    }
     if (domainForPath(domains, ws, abs)) continue
     outOfScope.push(abs)
     const claim = claims?.get(abs)
-    if (path.basename(abs) === 'domains.json' && isWithin(ws, abs, '.dsh/memory')) {
-      reasons.push(`${rel} 是领域注册表，请用 evergreen_open_domain 修改`)
-    } else if (claim) {
+    if (claim) {
       reasons.push(`${rel} ${claim}`)
+    } else if (domains.length === 0) {
+      reasons.push(`${rel} 还没有被任何领域覆盖；工作区还没有领域，先用 evergreen_open_domain 开一个`)
     } else {
       const nearby = nearbyDomains(domains, rel)
       reasons.push(nearby.length > 0

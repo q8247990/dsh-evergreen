@@ -57,12 +57,12 @@ export async function rebuildIndex(
   domains: DomainRecord[],
 ): Promise<{ markdown: string; docCount: number }> {
   const rows: string[] = []
-  let docCount = 0
+  const counted = new Set<string>()
   for (const domain of domains) {
     const docs: DocEntry[] = []
     for (const area of domain.paths) docs.push(...(await listMarkdown(ws, area)))
     const unique = [...new Map(docs.map(doc => [doc.rel, doc])).values()]
-    docCount += unique.length
+    for (const doc of unique) counted.add(doc.rel)
     const latest = unique.reduce((max, doc) => Math.max(max, doc.mtimeMs), 0)
     rows.push(
       `| ${domain.name} | ${domain.paths.map(area => `\`${area}\``).join('<br>')} | ${
@@ -84,5 +84,5 @@ export async function rebuildIndex(
     '',
   ].join('\n')
   await atomicWrite(path.join(memoryDir(ws), 'index.md'), markdown)
-  return { markdown, docCount }
+  return { markdown, docCount: counted.size }
 }

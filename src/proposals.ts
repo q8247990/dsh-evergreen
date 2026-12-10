@@ -1,9 +1,10 @@
-/** Out-of-scope writes become proposal files instead of failing or asking for approval. */
+/** Writes to paths no domain covers become proposal files instead of failing or asking for approval. */
 
 import { randomBytes } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { displayPath, memoryDir } from './paths.js'
+import { isInstructions } from './gate.js'
+import { displayPath, isInside, memoryDir } from './paths.js'
 import { atomicWrite } from './store.js'
 import { humanTime, stamp } from './time.js'
 import type { ProposalRecord } from './types.js'
@@ -115,12 +116,18 @@ export interface ApplyResult {
   error?: string
 }
 
-/** Apply one pending proposal. The caller decides whether its scope is acceptable. */
+/** Apply one pending proposal. The caller decides whether its coverage is acceptable. */
 export async function applyProposal(ws: string, id: string): Promise<ApplyResult> {
   const record = await readProposal(ws, id)
   if (!record) return { ok: false, error: `没有提案 ${id}` }
   if (record.status !== 'pending') return { ok: false, error: `提案 ${id} 已是 ${record.status}` }
   const target = path.resolve(ws, record.target)
+  if (!isInside(ws, target) || target === path.resolve(ws)) {
+    return { ok: false, error: `提案目标在工作区外：${record.target}` }
+  }
+  if (isInstructions(target)) {
+    return { ok: false, error: '指令层（AGENTS.md）只接受人工修改，插件不代写' }
+  }
   const args = record.args
 
   if (record.tool === 'write') {
