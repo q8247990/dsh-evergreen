@@ -213,3 +213,95 @@ test('team claims name the other owner and ignore own tasks', async () => {
   assert.match(claims.get('/tmp/ws/misc/a.md'), /任务 #3/)
   assert.equal(teamClaims({}, agent, ws, ['misc/a.md']).size, 0)
 })
+
+test('write scopes must be disjoint across domains', async () => {
+  const ws = await workspace()
+  const { upsertDomain } = await import('../lib/lifecycle.js')
+  const first = await upsertDomain(ws, {
+    id: 'docs', owner: 'me', roots: ['docs'], writeScopes: ['docs'], driveMode: 'session',
+  })
+  assert.equal(first.created, true)
+
+  const nested = await upsertDomain(ws, {
+    id: 'a', owner: 'me', roots: ['docs/a.md'], writeScopes: ['docs/a.md'], driveMode: 'session',
+  })
+  assert.equal(nested.created, false)
+  assert.equal(nested.conflicts.length, 1)
+  assert.match(formatConflictText(nested.conflicts), /docs\/a\.md.*docs/)
+
+  const disjoint = await upsertDomain(ws, {
+    id: 'hosts', owner: 'me', roots: ['HOSTS.md'], writeScopes: ['HOSTS.md'], driveMode: 'session',
+  })
+  assert.equal(disjoint.created, true)
+})
+
+function formatConflictText(conflicts) {
+  return conflicts.map(c => `${c.scope} ${c.otherScope} ${c.other}`).join(';')
+}
+
+test('merging domains unions roots, merges history, and archives the sources', async () => {
+  const ws = await workspace()
+  const { upsertDomain, mergeDomains } = await import('../lib/lifecycle.js')
+  const { appendHistory } = await import('../lib/history.js')
+  await upsertDomain(ws, { id: 'docs', owner: 'me', roots: ['docs'], writeScopes: ['docs'], driveMode: 'session' })
+  await upsertDomain(ws, { id: 'hosts', owner: 'me', roots: ['HOSTS.md'], writeScopes: ['HOSTS.md'], driveMode: 'session' })
+  await upsertDomain(ws, { id: 'keep', owner: 'me', roots: ['notes'], writeScopes: ['notes'], driveMode: 'session' })
+  await appendHistory(ws, 'docs', 'docs/a.md', 'write')
+  await appendHistory(ws, 'hosts', 'HOSTS.md', 'edit')
+
+  const result = await mergeDomains(ws, 'keep', ['docs', 'hosts'])
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.merged.sort(), ['docs', 'hosts'])
+  assert.deepEqual(result.record.roots.sort(), ['HOSTS.md', 'docs', 'notes'].sort())
+  assert.deepEqual(result.record.writeScopes.sort(), ['HOSTS.md', 'docs', 'notes'].sort())
+  assert.equal(result.archivedHistory.length, 2)
+
+  const domains = await readDomains(ws)
+  assert.equal(domains.length, 1)
+  assert.equal(domains[0].id, 'keep')
+
+  const history = await fs.readFile(path.join(ws, '.dsh', 'memory', 'history', 'keep.md'), 'utf8')
+  assert.match(history, /合并自 docs/)
+  assert.match(history, /合并自 hosts/)
+  assert.match(history, /docs\/a\.md/)
+  assert.match(history, /HOSTS\.md/)
+
+  const archive = await fs.readdir(path.join(ws, '.dsh', 'memory', 'history', 'archive'))
+  assert.equal(archive.length, 2)
+  const index = await fs.readFile(path.join(ws, '.dsh', 'memory', 'index.md'), 'utf8')
+  assert.match(index, /\| keep \|/)
+  assert.doesNotMatch(index, /\| docs \| me \|/)
+})
+
+test('merge refuses when the union would overlap a third domain', async () => {
+  const ws = await workspace()
+  const { mergeDomains } = await import('../lib/lifecycle.js')
+  await writeDomains(ws, [
+    { id: 'a', owner: 'me', roots: ['docs/a.md'], writeScopes: ['docs/a.md'], driveMode: 'session' },
+    { id: 'b', owner: 'me', roots: ['docs/b.md'], writeScopes: ['docs/b.md'], driveMode: 'session' },
+    { id: 'blocker', owner: 'me', roots: ['docs'], writeScopes: ['docs'], driveMode: 'session' },
+  ])
+  const result = await mergeDomains(ws, 'a', ['b'])
+  assert.equal(result.ok, false)
+  assert.ok(result.conflict.length >= 1)
+  assert.equal((await readDomains(ws)).length, 3)
+})
+
+test('rename moves the id and history; remove retires without deleting documents', async () => {
+  const ws = await workspace()
+  const { upsertDomain, renameDomain, removeDomain } = await import('../lib/lifecycle.js')
+  const { appendHistory } = await import('../lib/history.js')
+  await upsertDomain(ws, { id: 'docs', owner: 'me', roots: ['docs'], writeScopes: ['docs'], driveMode: 'session' })
+  await appendHistory(ws, 'docs', 'docs/a.md', 'write')
+
+  const renamed = await renameDomain(ws, 'docs', 'knowledge')
+  assert.equal(renamed.ok, true)
+  assert.equal((await readDomains(ws))[0].id, 'knowledge')
+  const history = await fs.readFile(path.join(ws, '.dsh', 'memory', 'history', 'knowledge.md'), 'utf8')
+  assert.match(history, /docs\/a\.md/)
+
+  const removed = await removeDomain(ws, 'knowledge')
+  assert.equal(removed.ok, true)
+  assert.equal((await readDomains(ws)).length, 0)
+  assert.ok((await fs.stat(path.join(ws, 'docs', 'a.md'))).isFile())
+})

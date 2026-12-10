@@ -8,7 +8,16 @@ import { appendHistoryNote } from './history.js'
 import { displayPath, homeDomainOf, isInside } from './paths.js'
 import { applyProposal, listProposals, proposalsDir } from './proposals.js'
 import { rebuildIndex } from './index-gen.js'
-import { domainForPath, readDomains, writeDomains } from './store.js'
+import {
+  archiveDisplay,
+  formatConflicts,
+  mergeDomains,
+  registryConflicts,
+  removeDomain,
+  renameDomain,
+  upsertDomain,
+} from './lifecycle.js'
+import { domainForPath, readDomains } from './store.js'
 import { registerTeamsTool } from './teams.js'
 import type { DomainRecord, DriveMode } from './types.js'
 
@@ -88,15 +97,13 @@ export function registerTools(ctx: Context, config: { hintEnabled: boolean }): v
         writeScopes: scopes,
         driveMode: args.driveMode && DRIVE_MODES.includes(args.driveMode) ? args.driveMode : 'session',
       }
-      const domains = await readDomains(ws)
-      const existing = domains.findIndex(domain => domain.id === record.id)
-      const updated = existing >= 0
-      if (updated) domains[existing] = record
-      else domains.push(record)
-      await writeDomains(ws, domains)
-      const index = await rebuildIndex(ws, domains)
-      return `已${updated ? '更新' : '注册'}领域 ${record.id}：roots ${record.roots.join(', ')}；`
-        + `写权 ${record.writeScopes.join(', ')}。当前 ${domains.length} 个领域，索引收录 ${index.docCount} 篇文档。`
+      const result = await upsertDomain(ws, record)
+      if (result.conflicts.length > 0) {
+        return `领域 ${record.id} 未注册：${formatConflicts(result.conflicts)}。`
+          + '写权必须互不重叠；请先合并领域（evergreen_merge_domains）或调整根路径。'
+      }
+      return `已${result.created ? '注册' : '更新'}领域 ${record.id}：roots ${record.roots.join(', ')}；`
+        + `写权 ${record.writeScopes.join(', ')}。当前 ${result.domains.length} 个领域，索引收录 ${result.docCount} 篇文档。`
     },
   })))
 
@@ -117,7 +124,76 @@ export function registerTools(ctx: Context, config: { hintEnabled: boolean }): v
         return `- ${domain.id}${marker}（owner: ${domain.owner}）`
           + ` roots: ${domain.roots.join(', ')}；写权: ${domain.writeScopes.join(', ')}；驱动: ${domain.driveMode}`
       })
-      return `${domains.length} 个领域${home ? `；home: ${home.id}` : ''}\n${lines.join('\n')}`
+      const conflicts = registryConflicts(domains, ws)
+      const warning = conflicts.length > 0 ? `\n注意：${formatConflicts(conflicts)}；请尽快合并。` : ''
+      return `${domains.length} 个领域${home ? `；home: ${home.id}` : ''}\n${lines.join('\n')}${warning}`
+    },
+  })))
+
+  ctx.effect(() => ctx.tools.register(defineTool({
+    name: 'evergreen_merge_domains',
+    description:
+      '把一个或多个领域合并进目标领域：根路径与写权取并集，历史追加进目标后归档，重建索引。'
+      + '文档不搬家、不删除；合并后的写权若与其他领域重叠会被拒绝。',
+    parameters: {
+      into: { type: 'string', required: true, description: '保留的领域 id' },
+      from: {
+        type: 'array',
+        required: true,
+        items: { type: 'string' },
+        description: '被合并的领域 id（可多个），合并后从注册表移除',
+      },
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => text(value) },
+    async execute(args, exec) {
+      const ws = readAgentWorkspace(exec)
+      if (args.from.includes(args.into)) return 'from 不能包含 into。'
+      const result = await mergeDomains(ws, args.into, args.from)
+      if (!result.ok || !result.record) return `合并失败：${result.error}`
+      const archived = (result.archivedHistory ?? []).map(file => archiveDisplay(ws, file)).join('、')
+      return `已把 ${result.merged?.join('、')} 合并进 ${result.record.id}：`
+        + `roots ${result.record.roots.join(', ')}；写权 ${result.record.writeScopes.join(', ')}；`
+        + `索引 ${result.docCount} 篇文档。`
+        + (archived.length > 0 ? `历史已归档：${archived}。` : '')
+        + (result.ownerNote ? `\n${result.ownerNote}` : '')
+    },
+  })))
+
+  ctx.effect(() => ctx.tools.register(defineTool({
+    name: 'evergreen_rename_domain',
+    description: '重命名领域 id：注册表与历史文件一起改名，根路径与写权不变。',
+    parameters: {
+      from: { type: 'string', required: true, description: '当前领域 id' },
+      to: { type: 'string', required: true, description: '新领域 id（必须未被占用）' },
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => text(value) },
+    async execute(args, exec) {
+      const ws = readAgentWorkspace(exec)
+      if (!DOMAIN_ID.test(args.to)) return `新 id 不合法：${args.to}`
+      const result = await renameDomain(ws, args.from, args.to)
+      if (!result.ok || !result.record) return `重命名失败：${result.error}`
+      const archived = result.archivedHistory ? archiveDisplay(ws, result.archivedHistory) : ''
+      return `已把领域 ${args.from} 重命名为 ${result.record.id}；索引 ${result.docCount} 篇文档。`
+        + (archived ? `旧历史归档在 ${archived}。` : '')
+    },
+  })))
+
+  ctx.effect(() => ctx.tools.register(defineTool({
+    name: 'evergreen_remove_domain',
+    description:
+      '从注册表移除一个领域：文档原地保留（不再受该领域写权保护），历史移入 archive。'
+      + '只在领域确实废弃或已合并后使用。',
+    parameters: {
+      id: { type: 'string', required: true, description: '要移除的领域 id' },
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => text(value) },
+    async execute(args, exec) {
+      const ws = readAgentWorkspace(exec)
+      const result = await removeDomain(ws, args.id)
+      if (!result.ok || !result.record) return `移除失败：${result.error}`
+      const archived = result.archivedHistory ? archiveDisplay(ws, result.archivedHistory) : ''
+      return `已移除领域 ${args.id}；文档保留在原路径，索引 ${result.docCount} 篇文档。`
+        + (archived ? `历史归档在 ${archived}。` : '')
     },
   })))
 

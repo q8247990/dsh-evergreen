@@ -98,6 +98,21 @@ Proposals are plain JSON + Markdown, so a human can read, edit, or delete them.
 - One line, ≤ 120 characters, at most three file names, no diff, no content.
 - A session's own `write`/`edit`/`apply_patch` never triggers its own hint.
 
+### Domain lifecycle
+
+Write scopes are kept **disjoint**; a registration that overlaps another domain's scope is refused.
+Lifecycle operations are registry-level and never move or delete documents:
+
+- `evergreen_register_domain` — create or update one domain;
+- `evergreen_merge_domains` — fold one or more domains into another: union roots/scopes, append the
+  sources' history under `## 合并自 <id>`, archive their history files, rebuild the index;
+- `evergreen_rename_domain` — rename the id; the history file follows;
+- `evergreen_remove_domain` — retire a domain; documents stay, history is archived.
+
+Splitting is two steps: shrink the old domain's roots first, then register the new one. The full
+policy — when a domain is worth creating, when two domains should merge, what merge does and does
+not touch — is in [docs/DOMAINS.md](docs/DOMAINS.md).
+
 ### Dream
 
 `evergreen_dream` creates (or updates) one Schedule task with `target: new`, so every run
@@ -131,6 +146,9 @@ No new task concept is introduced: tasks, dependencies, and ownership stay in
 | `evergreen_register_domain` | create/update a domain and rebuild the index |
 | `evergreen_domains` | list domains, mark this session's home domain |
 | `evergreen_index` | rebuild `.dsh/memory/index.md` |
+| `evergreen_merge_domains` | fold domains into one (union roots/scopes, merge history) |
+| `evergreen_rename_domain` | rename a domain id (history follows) |
+| `evergreen_remove_domain` | retire a domain; documents stay, history archived |
 | `evergreen_proposals` | list pending/applied write proposals |
 | `evergreen_apply_proposal` | apply a pending proposal (`force` for a reviewed override) |
 | `evergreen_history` | append a one-line note to a domain's history |

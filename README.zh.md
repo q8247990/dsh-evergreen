@@ -90,6 +90,20 @@ dsh --profile web --dump-config | grep dsh-evergreen
 - 一行、≤ 120 字符、最多三个文件名、不带 diff、不带内容；
 - 本 session 自己的 `write`/`edit`/`apply_patch` 不会触发自己的提示。
 
+### 领域的创建、合并与退役
+
+写权保持**互斥**：新领域的写权与现有领域重叠时注册会被拒绝。生命周期操作只改注册表，
+从不移动或删除文档：
+
+- `evergreen_register_domain` — 新建或更新一个领域；
+- `evergreen_merge_domains` — 把一个或多个领域并进另一个：根路径/写权取并集，历史以
+  `## 合并自 <id>` 追加、源历史归档，重建索引；
+- `evergreen_rename_domain` — 改 id，历史文件跟着改名；
+- `evergreen_remove_domain` — 退役领域，文档原地保留、历史归档。
+
+拆分 = 先缩小旧领域 roots，再注册新领域。完整判据（什么时候值得建、什么时候该合并、合并
+做什么不做什么）见 [docs/DOMAINS.md](docs/DOMAINS.md)。
+
 ### 梦
 
 `evergreen_dream` 创建（或更新）**一个** Schedule 任务，`target: new`，每次触发都在同一工作区
@@ -119,6 +133,9 @@ Team 任务的 `writeScopes` 按设计只是建议。dsh-evergreen 读取它并�
 | `evergreen_register_domain` | 新建/更新领域并重建索引 |
 | `evergreen_domains` | 列出领域，标出本会话的 home 领域 |
 | `evergreen_index` | 重建 `.dsh/memory/index.md` |
+| `evergreen_merge_domains` | 合并领域（根路径/写权并集、历史合并） |
+| `evergreen_rename_domain` | 领域改名（历史跟随） |
+| `evergreen_remove_domain` | 退役领域（文档保留、历史归档） |
 | `evergreen_proposals` | 列出待审/已应用提案 |
 | `evergreen_apply_proposal` | 应用提案（`force` 用于人工确认的越权） |
 | `evergreen_history` | 给领域历史追加一行说明 |
