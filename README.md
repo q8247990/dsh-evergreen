@@ -46,6 +46,10 @@ dsh plugin --profile web add dsh-evergreen
 Right after a release, pin the version (`dsh-evergreen@0.1.0`): `dsh plugin add` resolves
 through pnpm, which skips versions published less than 24 hours ago.
 
+Index source for the Discover tab:
+`https://q8247990.github.io/dsh-evergreen/index.json` (Plugins → Experimental plugins →
+Custom plugin indexes → Add index source).
+
 `dsh plugin add` appends the bundle to the profile's `dsh.profile.bundles` (verified against
 `dsh-plugin-manager`); restart the hosted app (`dsh web`, or DSH Desktop) so the profile boots
 with it.

@@ -39,6 +39,9 @@ dsh plugin --profile web add dsh-evergreen
 刚发版时装不到最新版本：`dsh plugin add` 走 pnpm，会跳过发布不满 24 小时的版本。这时写明确版本号，
 例如 `dsh-evergreen@0.1.0`。
 
+「发现」标签页用的索引源：`https://q8247990.github.io/dsh-evergreen/index.json`
+（插件 → 实验性插件 → 自定义插件索引 → 添加索引源）。
+
 `dsh plugin add` 会把 bundle 追加进 profile 的 `dsh.profile.bundles`（已对照 `dsh-plugin-manager`
 实现确认）；重启宿主（`dsh web` 或 DSH Desktop）让新 profile 生效。
 
