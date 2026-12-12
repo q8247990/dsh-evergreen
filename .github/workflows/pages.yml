@@ -1,9 +1,10 @@
 name: pages
 
+# Deploy only what a release tag pins: the index at that commit has real
+# publishTimestamp values. Pushing to main does not publish the index.
 on:
   push:
-    branches: [main]
-    paths: ['market/**']
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
