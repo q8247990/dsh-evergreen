@@ -5,8 +5,8 @@
     "zh": "常青"
   },
   "description": {
-    "en": "Named areas, proposal-based writes, freshness hints, and a scheduled dream session that merges areas.",
-    "zh": "命名区域、未覆盖写入转提案、一行新鲜度提示，以及负责合并领域的定时梦 session。"
+    "en": "A workspace knowledge layer: topics registered by name, AI writes outside them reviewed first.",
+    "zh": "工作区知识层：知识按主题登记，AI 写到没登记的地方先给你审阅。"
   },
   "metadata": {
     "categories": {
@@ -29,6 +29,42 @@
           "en": "Memory",
           "zh": "记忆"
         }
+      },
+      "notes": {
+        "title": {
+          "en": "Notes",
+          "zh": "笔记"
+        }
+      },
+      "knowledge-base": {
+        "title": {
+          "en": "Knowledge base",
+          "zh": "知识库"
+        }
+      },
+      "documentation": {
+        "title": {
+          "en": "Documentation",
+          "zh": "文档"
+        }
+      },
+      "decision-log": {
+        "title": {
+          "en": "Decision log",
+          "zh": "决策记录"
+        }
+      },
+      "runbook": {
+        "title": {
+          "en": "Runbook",
+          "zh": "运维手册"
+        }
+      },
+      "markdown": {
+        "title": {
+          "en": "Plain Markdown",
+          "zh": "纯文本 Markdown"
+        }
       }
     }
   },
@@ -40,15 +76,63 @@
         "zh": "常青"
       },
       "description": {
-        "en": "Keep every session in one workspace on the same page. Areas are named path sets opened on demand — no owners; writes to uncovered paths become reviewable proposals; one-line freshness hints; a bounded, scheduled dream session that merges duplicate areas. No ledger, no memory layer, no approval prompts.",
-        "zh": "让同一工作区的每个 session 始终在同一页上。领域就是随手开的命名路径组，没有 owner；未覆盖的写入转成可审阅提案；每步前一行新鲜度提示；定时梦 session 负责合并重复领域、归并事实。没有账本、没有独立记忆层、不依赖审批弹窗。"
+        "en": "Every session in one workspace starts from the same current state: knowledge registered by topic, AI writes outside it reviewed first, changes logged, duplicates tidied up on a schedule.",
+        "zh": "让同一个文件夹里的所有会话共享同一份现状：知识按主题登记成 Markdown，AI 写到没登记的地方先给你审阅，改动自动留痕，重复过时的它自己收。"
       },
       "icon": "icons/dsh-evergreen.png",
       "author": "clarityai",
+      "homepage": "https://github.com/q8247990/dsh-evergreen#readme",
+      "repository": {
+        "url": "https://github.com/q8247990/dsh-evergreen"
+      },
+      "metadata": {
+        "category": "knowledge",
+        "labels": [
+          "workspace",
+          "memory",
+          "notes",
+          "knowledge-base",
+          "documentation",
+          "decision-log",
+          "runbook",
+          "markdown"
+        ],
+        "keywords": [
+          "notes",
+          "note-taking",
+          "pkm",
+          "second brain",
+          "obsidian",
+          "knowledge base",
+          "documentation",
+          "runbook",
+          "postmortem",
+          "incident",
+          "decision log",
+          "handover",
+          "changelog",
+          "markdown",
+          "plain text",
+          "context",
+          "shared state",
+          "笔记",
+          "知识库",
+          "个人知识管理",
+          "第二大脑",
+          "文档",
+          "运维手册",
+          "事故复盘",
+          "决策记录",
+          "交接",
+          "现状",
+          "留痕",
+          "记忆"
+        ]
+      },
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1796835283,
+          "publishTimestamp": 0,
           "source": {
             "type": "npm"
           },
