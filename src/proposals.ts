@@ -46,7 +46,11 @@ function renderMarkdown(record: ProposalRecord): string {
   } else {
     lines.push('## 参数', '', '```json', JSON.stringify(args, null, 2), '```', '')
   }
-  lines.push('---', '', '审阅后可用 `evergreen_apply_proposal` 应用；直接删除本文件即视为放弃。', '')
+  lines.push('---', '', '审阅后可用 `evergreen_apply_proposal` 应用；', '')
+  lines.push(record.tool === 'apply_patch'
+    ? '注意：`apply_patch` 提案只记录不重放，请人工应用补丁。'
+    : `重放读的是同名的 \`${record.id}.json\`——改本文件不会改变将要写入的内容。`, '')
+  lines.push('放弃这个提案：删除 `' + `${record.id}.json` + '` 与本文件。', '')
   return lines.join('\n')
 }
 

@@ -5,6 +5,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { evaluateGate, writeIntentOf } from './gate.js'
+import { enabledForAgent, workspaceEnabled } from './enabled.js'
 import { absoluteTarget, forgetRead, recordRead, takeHint } from './hint.js'
 import { appendHistory } from './history.js'
 import { displayPath, workspaceOf } from './paths.js'
@@ -12,6 +13,11 @@ import { createProposal } from './proposals.js'
 import { domainForPath, readDomains } from './store.js'
 import { teamClaims } from './teams.js'
 import type { EvergreenConfig } from './types.js'
+
+/** Tool hooks carry an exec; resolve its workspace and apply the allowlist. */
+function workspaceEnabledOf(exec: any, config: EvergreenConfig): boolean {
+  return workspaceEnabled(workspaceOf(exec), config.workspaces)
+}
 
 function filePathOf(exec: any): string | undefined {
   const target = exec?.arguments?.file_path
@@ -21,6 +27,7 @@ function filePathOf(exec: any): string | undefined {
 export function installHooks(ctx: Context, config: EvergreenConfig): void {
   // 1) Track reads so the freshness hint knows what this session actually loaded.
   ctx.effect(() => ctx.on('tools/post-execute', async (exec, result, next) => {
+    if (!workspaceEnabledOf(exec, config)) return next()
     const decision = await next()
     if (result.isError) return decision
     const session = exec.agent?.session
@@ -60,6 +67,7 @@ export function installHooks(ctx: Context, config: EvergreenConfig): void {
   // 2) Read-before-decision: one line per step, only for files that changed.
   if (config.hintEnabled) {
     ctx.effect(() => ctx.on('agent/pre-step', async (payload, next) => {
+      if (!enabledForAgent(payload?.agent, config)) return next()
       const decision = await next()
       if (decision.kind !== 'enter') return decision
       const session = payload.agent?.session
@@ -78,6 +86,7 @@ export function installHooks(ctx: Context, config: EvergreenConfig): void {
   //    never a silent write and never an approval prompt.
   if (config.gateEnabled) {
     ctx.effect(() => ctx.on('tools/pre-execute', async (exec, next) => {
+      if (!workspaceEnabledOf(exec, config)) return next()
       const intent = writeIntentOf(exec.name, exec.arguments)
       if (!intent) return next()
       const ws = workspaceOf(exec)
@@ -111,7 +120,7 @@ export function installHooks(ctx: Context, config: EvergreenConfig): void {
       return {
         kind: 'deny',
         reason: `写入未执行：${reasons.join('；')}。已保存为提案 ${created.join('、')}`
-          + `（.dsh/memory/proposals/）。不要重试原写入；审阅后用 evergreen_apply_proposal 应用，`
+          + `（.dsh-evergreen/proposals/）。不要重试原写入；审阅后用 evergreen_apply_proposal 应用，`
           + `长期区域可先用 evergreen_open_domain 开领域。`,
       }
     }), 'dsh-evergreen: write scope gate')

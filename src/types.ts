@@ -32,4 +32,10 @@ export interface EvergreenConfig {
   hintEnabled: boolean
   gateEnabled: boolean
   historyEnabled: boolean
+  /**
+   * Workspace directories this plugin acts in, as absolute paths. Empty (the
+   * default) or a `*` entry means every workspace; otherwise only the listed
+   * workspaces see the tools, hints, gate, and history.
+   */
+  workspaces: string[]
 }

@@ -5,6 +5,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { workspaceEnabled, workspacePathOfAgent } from '../lib/enabled.js'
 import { formatHint, recordRead, takeHint } from '../lib/hint.js'
 import { evaluateGate } from '../lib/gate.js'
 import { rebuildIndex } from '../lib/index-gen.js'
@@ -26,31 +27,72 @@ const DOMAINS = [
   { name: '文档', paths: ['docs'] },
 ]
 
-test('registry and index generation, including legacy records', async () => {
+test('registry and generated overlay, including legacy records', async () => {
   const ws = await workspace()
   await writeDomains(ws, DOMAINS)
   const domains = await readDomains(ws)
   assert.equal(domains.length, 2)
-  const { docCount, markdown } = await rebuildIndex(ws, domains)
+  const { docCount, overlay } = await rebuildIndex(ws, domains)
   assert.equal(docCount, 3)
-  assert.match(markdown, /\| 文档 \| `docs` \|/)
-  assert.match(markdown, /`docs\/a\.md`/)
-  const onDisk = await fs.readFile(path.join(ws, '.dsh', 'memory', 'index.md'), 'utf8')
-  assert.equal(onDisk, markdown)
+  assert.equal(overlay.status, 'written')
+  const overlayText = await fs.readFile(path.join(ws, 'AGENTS.local.md'), 'utf8')
+  assert.match(overlayText, /「文档」docs（2 篇）/)
+  await assert.rejects(fs.stat(path.join(ws, '.dsh-evergreen', 'index.md')), /ENOENT/)
 
   await fs.writeFile(
-    path.join(ws, '.dsh', 'memory', 'domains.json'),
+    path.join(ws, '.dsh-evergreen', 'domains.json'),
     JSON.stringify([{ id: 'legacy', owner: 'x', roots: ['docs'], writeScopes: ['docs'] }]),
   )
   const migrated = await readDomains(ws)
   assert.deepEqual(migrated, [{ name: 'legacy', paths: ['docs'] }])
 })
 
+test('legacy .dsh/memory migrates to .dsh-evergreen when it is ours', async () => {
+  const ws = await workspace()
+  const legacy = path.join(ws, '.dsh', 'memory')
+  await fs.mkdir(legacy, { recursive: true })
+  await fs.writeFile(
+    path.join(legacy, 'domains.json'),
+    JSON.stringify([{ name: '旧领域', paths: ['HOSTS.md'] }]),
+  )
+  await fs.writeFile(path.join(legacy, 'index.md'), '# Evergreen index\n\nold\n')
+  const { memoryDir } = await import('../lib/paths.js')
+  assert.equal(memoryDir(ws), path.join(ws, '.dsh-evergreen'))
+  assert.equal((await readDomains(ws))[0].name, '旧领域')
+  await assert.rejects(fs.stat(legacy), /ENOENT/)
+  await assert.rejects(fs.stat(path.join(ws, '.dsh-evergreen', 'index.md')), /ENOENT/)
+})
+
+test('legacy .dsh/dsh-evergreen migrates to .dsh-evergreen', async () => {
+  const ws = await workspace()
+  const legacy = path.join(ws, '.dsh', 'dsh-evergreen')
+  await fs.mkdir(legacy, { recursive: true })
+  await fs.writeFile(
+    path.join(legacy, 'domains.json'),
+    JSON.stringify([{ name: '旧布局', paths: ['HOSTS.md'] }]),
+  )
+  const { memoryDir } = await import('../lib/paths.js')
+  assert.equal(memoryDir(ws), path.join(ws, '.dsh-evergreen'))
+  assert.equal((await readDomains(ws))[0].name, '旧布局')
+  await assert.rejects(fs.stat(legacy), /ENOENT/)
+})
+
+test('a foreign .dsh/memory directory is left alone', async () => {
+  const ws = await workspace()
+  const legacy = path.join(ws, '.dsh', 'memory')
+  await fs.mkdir(legacy, { recursive: true })
+  await fs.writeFile(path.join(legacy, 'notes.md'), '# another plugin\n')
+  const { memoryDir } = await import('../lib/paths.js')
+  assert.equal(memoryDir(ws), path.join(ws, '.dsh-evergreen'))
+  assert.equal(await fs.readFile(path.join(legacy, 'notes.md'), 'utf8'), '# another plugin\n')
+  assert.equal((await readDomains(ws)).length, 0)
+})
+
 test('gate allows covered paths and plugin state, refuses uncovered and instructions', async () => {
   const ws = await workspace()
   assert.deepEqual(evaluateGate({ ws, domains: DOMAINS, targets: ['HOSTS.md'] }), { allow: true })
   assert.deepEqual(evaluateGate({ ws, domains: DOMAINS, targets: ['docs/a.md'] }), { allow: true })
-  assert.deepEqual(evaluateGate({ ws, domains: DOMAINS, targets: ['.dsh/memory/dreams.md'] }), { allow: true })
+  assert.deepEqual(evaluateGate({ ws, domains: DOMAINS, targets: ['.dsh-evergreen/dreams.md'] }), { allow: true })
 
   const uncovered = evaluateGate({ ws, domains: DOMAINS, targets: ['docs-extra/x.md'] })
   assert.equal(uncovered.allow, false)
@@ -64,13 +106,30 @@ test('gate allows covered paths and plugin state, refuses uncovered and instruct
   assert.equal(instructions.allow, false)
   assert.match(instructions.reasons[0], /指令层/)
 
-  const registry = evaluateGate({ ws, domains: DOMAINS, targets: ['.dsh/memory/domains.json'] })
+  const localOverlay = evaluateGate({ ws, domains: DOMAINS, targets: ['AGENTS.local.md'] })
+  assert.equal(localOverlay.allow, false)
+  assert.match(localOverlay.reasons[0], /指令层/)
+
+  const registry = evaluateGate({ ws, domains: DOMAINS, targets: ['.dsh-evergreen/domains.json'] })
   assert.equal(registry.allow, false)
   assert.match(registry.reasons[0], /evergreen_open_domain/)
 
   const empty = evaluateGate({ ws, domains: [], targets: ['notes/x.md'] })
   assert.equal(empty.allow, false)
   assert.match(empty.reasons[0], /还没有领域/)
+})
+
+test('domain docs under .dsh-evergreen/docs still need a domain', async () => {
+  const ws = await workspace()
+  const target = '.dsh-evergreen/docs/notes.md'
+  const closed = evaluateGate({ ws, domains: DOMAINS, targets: [target] })
+  assert.equal(closed.allow, false)
+  const covered = evaluateGate({
+    ws,
+    domains: [...DOMAINS, { name: '知识', paths: ['.dsh-evergreen/docs'] }],
+    targets: [target],
+  })
+  assert.deepEqual(covered, { allow: true })
 })
 
 test('gate reports another owner\'s Team claim as the reason', async () => {
@@ -113,9 +172,13 @@ test('write proposal survives interception, lists, and applies', async () => {
   const pending = await listProposals(ws)
   assert.equal(pending.length, 1)
   assert.equal(pending[0].id, record.id)
-  const md = await fs.readFile(path.join(ws, '.dsh', 'memory', 'proposals', `${record.id}.md`), 'utf8')
+  const md = await fs.readFile(path.join(ws, '.dsh-evergreen', 'proposals', `${record.id}.md`), 'utf8')
   assert.match(md, /# 写入提案/)
   assert.match(md, /# new/)
+  // The human view must say what is actually replayed, and how to drop a proposal.
+  assert.match(md, /重放读的是同名的/)
+  assert.ok(md.includes(`${record.id}.json`))
+  assert.doesNotMatch(md, /直接删除本文件即视为放弃/)
 
   const applied = await applyProposal(ws, record.id)
   assert.equal(applied.ok, true)
@@ -213,6 +276,9 @@ test('dream prompt is bounded and names the workspace', async () => {
   assert.match(prompt, /≤3 分钟、≤50 条目/)
   assert.match(prompt, /dreams\.md/)
   assert.match(prompt, /evergreen_merge_domains/)
+  assert.match(prompt, /evergreen_split_domain/)
+  assert.doesNotMatch(prompt, /unfiled/)
+  assert.match(prompt, /AGENTS\.local\.md/)
   assert.match(prompt, /「文档」/)
   const deep = dreamPrompt(ws, [], true)
   assert.match(deep, /≤15 分钟、≤200 条目/)
@@ -243,7 +309,7 @@ test('dream scheduling is idempotent: create once, then edit the same task', asy
   assert.deepEqual(second, { taskId: 'task-7', created: false })
   assert.equal(created.length, 1)
   assert.equal(edits.length, 1)
-  const stored = JSON.parse(await fs.readFile(path.join(ws, '.dsh', 'memory', 'dream.json'), 'utf8'))
+  const stored = JSON.parse(await fs.readFile(path.join(ws, '.dsh-evergreen', 'dream.json'), 'utf8'))
   assert.equal(stored.everyHours, 6)
   assert.equal(stored.deep, true)
 })
@@ -251,9 +317,9 @@ test('dream scheduling is idempotent: create once, then edit the same task', asy
 test('dream retries an edit after a schedule conflict instead of duplicating', async () => {
   const ws = await workspace()
   const { upsertDream } = await import('../lib/dream.js')
-  await fs.mkdir(path.join(ws, '.dsh', 'memory'), { recursive: true })
+  await fs.mkdir(path.join(ws, '.dsh-evergreen'), { recursive: true })
   await fs.writeFile(
-    path.join(ws, '.dsh', 'memory', 'dream.json'),
+    path.join(ws, '.dsh-evergreen', 'dream.json'),
     JSON.stringify({ taskId: 'task-9', everyHours: 24, deep: false, title: '梦' }),
   )
   let views = 0
@@ -316,16 +382,16 @@ test('merging areas unions paths, merges history, and archives the sources', asy
   assert.equal(domains.length, 1)
   assert.equal(domains[0].name, '备忘')
 
-  const history = await fs.readFile(path.join(ws, '.dsh', 'memory', 'history', '备忘.md'), 'utf8')
+  const history = await fs.readFile(path.join(ws, '.dsh-evergreen', 'history', '备忘.md'), 'utf8')
   assert.match(history, /合并自 文档/)
   assert.match(history, /合并自 主机/)
   assert.match(history, /docs\/a\.md/)
   assert.match(history, /HOSTS\.md/)
 
-  const archive = await fs.readdir(path.join(ws, '.dsh', 'memory', 'history', 'archive'))
+  const archive = await fs.readdir(path.join(ws, '.dsh-evergreen', 'history', 'archive'))
   assert.equal(archive.length, 2)
-  const index = await fs.readFile(path.join(ws, '.dsh', 'memory', 'index.md'), 'utf8')
-  assert.match(index, /\| 备忘 \|/)
+  const overlayText = await fs.readFile(path.join(ws, 'AGENTS.local.md'), 'utf8')
+  assert.match(overlayText, /「备忘」/)
 })
 
 test('rename moves the name and history; remove retires without deleting documents', async () => {
@@ -338,7 +404,7 @@ test('rename moves the name and history; remove retires without deleting documen
   const renamed = await renameDomain(ws, '文档', '知识库')
   assert.equal(renamed.ok, true)
   assert.equal((await readDomains(ws))[0].name, '知识库')
-  const history = await fs.readFile(path.join(ws, '.dsh', 'memory', 'history', '知识库.md'), 'utf8')
+  const history = await fs.readFile(path.join(ws, '.dsh-evergreen', 'history', '知识库.md'), 'utf8')
   assert.match(history, /docs\/a\.md/)
 
   const removed = await removeDomain(ws, '知识库')
@@ -347,8 +413,176 @@ test('rename moves the name and history; remove retires without deleting documen
   assert.ok((await fs.stat(path.join(ws, 'docs', 'a.md'))).isFile())
 })
 
+test('splitting an area partitions old paths, archives history, and keeps docs', async () => {
+  const ws = await workspace()
+  const { openDomain, splitDomain } = await import('../lib/lifecycle.js')
+  const { appendHistory } = await import('../lib/history.js')
+  await openDomain(ws, '推理栈', ['HOSTS.md', 'docs/a.md'])
+  await appendHistory(ws, '推理栈', 'HOSTS.md', 'write')
+  await fs.writeFile(path.join(ws, 'HARDWARE.md'), '# hw\n')
+
+  const result = await splitDomain(ws, '推理栈', [
+    { name: '推理栈', paths: ['HOSTS.md'] },
+    { name: '硬件约束', paths: ['HARDWARE.md', 'docs/a.md'] },
+  ])
+  assert.equal(result.ok, true)
+  assert.equal(result.parts.length, 2)
+  const domains = await readDomains(ws)
+  assert.deepEqual(domains.map(domain => domain.name).sort(), ['硬件约束', '推理栈'].sort())
+
+  const archive = await fs.readdir(path.join(ws, '.dsh-evergreen', 'history', 'archive'))
+  assert.ok(archive.some(file => file.includes('split')))
+  const history = await fs.readFile(path.join(ws, '.dsh-evergreen', 'history', '硬件约束.md'), 'utf8')
+  assert.match(history, /从「推理栈」拆出/)
+  assert.equal(await fs.readFile(path.join(ws, 'docs', 'a.md'), 'utf8'), '# a\n')
+  const overlayText = await fs.readFile(path.join(ws, 'AGENTS.local.md'), 'utf8')
+  assert.match(overlayText, /硬件约束/)
+})
+
+test('split refuses to drop old paths, reuse a taken name, or add a far path', async () => {
+  const ws = await workspace()
+  const { openDomain, splitDomain } = await import('../lib/lifecycle.js')
+  await openDomain(ws, '推理栈', ['HOSTS.md', 'docs/a.md'])
+  await openDomain(ws, '别的领域', ['docs/b.md'])
+
+  const dropped = await splitDomain(ws, '推理栈', [
+    { name: '推理栈', paths: ['HOSTS.md'] },
+    { name: '硬件约束', paths: ['docs/b.md'] },
+  ])
+  assert.equal(dropped.ok, false)
+  assert.match(dropped.error, /旧路径 docs\/a\.md 没有分到任何部分/)
+
+  const duplicate = await splitDomain(ws, '推理栈', [
+    { name: '推理栈', paths: ['HOSTS.md', 'docs/a.md'] },
+    { name: '重复', paths: ['docs/a.md'] },
+  ])
+  assert.equal(duplicate.ok, false)
+  assert.match(duplicate.error, /同时分给/)
+
+  const ok = await splitDomain(ws, '推理栈', [
+    { name: '推理栈', paths: ['HOSTS.md'] },
+    { name: '硬件约束', paths: ['docs/a.md'] },
+  ])
+  assert.equal(ok.ok, true)
+
+  const taken = await splitDomain(ws, '硬件约束', [
+    { name: '硬件约束', paths: ['docs/a.md'] },
+    { name: '别的领域', paths: ['HARDWARE.md'] },
+  ])
+  assert.equal(taken.ok, false)
+  assert.match(taken.error, /已存在/)
+
+  const far = await splitDomain(ws, '硬件约束', [
+    { name: '硬件约束', paths: ['docs/a.md'] },
+    { name: '远处', paths: ['misc/x.md'] },
+  ])
+  assert.equal(far.ok, false)
+  assert.match(far.error, /不在旧领域/)
+
+  const missing = await splitDomain(ws, '硬件约束', [
+    { name: '硬件约束', paths: ['docs/a.md'] },
+  ])
+  assert.equal(missing.ok, false)
+  assert.match(missing.error, /至少需要两个部分/)
+})
+
+test('split can replace a directory path with all of its files', async () => {
+  const ws = await workspace()
+  const { openDomain, splitDomain } = await import('../lib/lifecycle.js')
+  await openDomain(ws, '文档', ['docs'])
+
+  const partial = await splitDomain(ws, '文档', [
+    { name: 'A', paths: ['docs/a.md'] },
+    { name: 'B', paths: ['docs/c.md'] },
+  ])
+  assert.equal(partial.ok, false)
+  assert.match(partial.error, /docs\/b\.md 未被任何部分覆盖/)
+
+  const result = await splitDomain(ws, '文档', [
+    { name: 'A', paths: ['docs/a.md'] },
+    { name: 'B', paths: ['docs/b.md'] },
+  ])
+  assert.equal(result.ok, true)
+  const domains = await readDomains(ws)
+  assert.deepEqual(domains.map(domain => domain.name).sort(), ['A', 'B'])
+})
+
+test('index generation writes an injected AGENTS.local.md overlay', async () => {
+  const ws = await workspace()
+  const { overlay } = await rebuildIndex(ws, DOMAINS)
+  assert.equal(overlay.status, 'written')
+  const text = await fs.readFile(path.join(ws, 'AGENTS.local.md'), 'utf8')
+  assert.match(text, /generated by dsh-evergreen/)
+  assert.match(text, /\.dsh-evergreen\/domains\.json/)
+  assert.match(text, /「托管主机」HOSTS\.md（1 篇）/)
+  assert.match(text, /「文档」docs（2 篇）/)
+})
+
+test('a legacy generated index.md is removed, a hand-written one is kept', async () => {
+  const ws = await workspace()
+  const dir = path.join(ws, '.dsh-evergreen')
+  await fs.mkdir(dir, { recursive: true })
+  await fs.writeFile(path.join(dir, 'index.md'), '# Evergreen index\n\nold\n')
+  await rebuildIndex(ws, DOMAINS)
+  await assert.rejects(fs.stat(path.join(dir, 'index.md')), /ENOENT/)
+
+  await fs.writeFile(path.join(dir, 'index.md'), '# my notes\n')
+  await rebuildIndex(ws, DOMAINS)
+  assert.equal(await fs.readFile(path.join(dir, 'index.md'), 'utf8'), '# my notes\n')
+})
+
+test('generated overlay never overwrites a human AGENTS.local.md', async () => {
+  const ws = await workspace()
+  const file = path.join(ws, 'AGENTS.local.md')
+  await fs.writeFile(file, '# my local overlay\n')
+  const { overlay } = await rebuildIndex(ws, DOMAINS)
+  assert.equal(overlay.status, 'skipped')
+  assert.match(overlay.reason, /非 dsh-evergreen/)
+  assert.equal(await fs.readFile(file, 'utf8'), '# my local overlay\n')
+})
+
+test('generated overlay is removed when the workspace has no domains', async () => {
+  const ws = await workspace()
+  await rebuildIndex(ws, DOMAINS)
+  const file = path.join(ws, 'AGENTS.local.md')
+  assert.ok((await fs.stat(file)).isFile())
+  const { overlay } = await rebuildIndex(ws, [])
+  assert.equal(overlay.status, 'removed')
+  await assert.rejects(fs.stat(file), /ENOENT/)
+})
+
+test('a proposal targeting AGENTS.local.md is never applied by the plugin', async () => {
+  const ws = await workspace()
+  const record = await createProposal(ws, {
+    tool: 'write',
+    target: 'AGENTS.local.md',
+    reason: '指令层，写入只走提案',
+    args: { file_path: 'AGENTS.local.md', content: '# changed\n' },
+  })
+  const result = await applyProposal(ws, record.id)
+  assert.equal(result.ok, false)
+  assert.match(result.error, /指令层/)
+})
+
 test('history filenames stay readable and safe for odd names', async () => {
   const { historyLabel } = await import('../lib/label.js')
   assert.equal(historyLabel('NAS 与访问通道'), 'NAS 与访问通道')
   assert.match(historyLabel('a/b:c'), /^a-b-c-[0-9a-f]{6}$/)
+})
+
+test('workspace allowlist: empty and * mean all, otherwise exact paths', () => {
+  assert.equal(workspaceEnabled('/home/me/ops', []), true)
+  assert.equal(workspaceEnabled('/home/me/ops', ['*']), true)
+  assert.equal(workspaceEnabled('/home/me/ops', ['/home/me/ops']), true)
+  assert.equal(workspaceEnabled('/home/me/ops', ['/home/me/ops2']), false)
+  // path spelling is resolved, so a trailing slash or a relative segment still matches.
+  assert.equal(workspaceEnabled('/home/me/ops/', ['/home/me/./ops']), true)
+  // `~` expands to the current user's home directory in the config list.
+  assert.equal(workspaceEnabled(path.join(os.homedir(), 'ops'), ['~/ops']), true)
+})
+
+test('activation resolves the workspace from the agent session cwd', () => {
+  const agent = { session: { header: { cwd: '/home/me/notes' } } }
+  assert.equal(workspacePathOfAgent(agent), '/home/me/notes')
+  assert.equal(workspacePathOfAgent({}), process.cwd())
 })

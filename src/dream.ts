@@ -5,9 +5,10 @@ import path from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-schedule'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { enabledForAgent } from './enabled.js'
 import { memoryDir } from './paths.js'
 import { atomicWrite, readDomains } from './store.js'
-import type { DomainRecord } from './types.js'
+import type { DomainRecord, EvergreenConfig } from './types.js'
 
 const DREAM_FILE = 'dream.json'
 
@@ -53,18 +54,22 @@ export function dreamPrompt(ws: string, domains: DomainRecord[], deep: boolean):
     `你是 dsh-evergreen 的梦 session（${deep ? '深睡' : '浅睡'}）。工作区：${ws}`,
     '',
     '这次只做整理：不新增事实、不写业务代码、不做无关探索。步骤：',
-    '1. 调用 evergreen_domains 看领域、调用 evergreen_index 重建并读取索引。',
-    '2. 归并领域：重叠的、重复的、只剩一两个文件且主题相同的，用 evergreen_merge_domains 合并；'
+    '1. 调用 evergreen_domains 看领域、调用 evergreen_index 重建并读取 AGENTS.local.md 清单。',
+    '2. 合并：重叠、重复、只剩一两个文件且主题相同的领域，用 evergreen_merge_domains 合并；'
       + '名字说不清的 evergreen_rename_domain；确实废弃的 evergreen_remove_domain。',
-    '3. 读 .dsh/memory/unfiled/（若存在，一事实一文件）与 .dsh/memory/history/ 的新增行。',
-    '4. 归并事实：把 unfiled 里仍成立的事实写进对应领域文档（先领域、后指令）。未覆盖的写入会自动转提案，不要绕过。',
-    '5. 修剪：超过 7 天或已被取代的条目移动到 .dsh/memory/archive/（保留，不删除）。',
-    '6. 再调用一次 evergreen_index 重建索引。',
-    '7. 覆盖写 .dsh/memory/dreams.md：本次归并了哪些领域/事实、遗留提案、下一步关注。只保留最新，不要读旧梦报。',
+    '3. 拆分：一个领域覆盖互不相关的主题、或单篇领域文档已经过大/混杂时，按主题写成独立文档'
+      + '（先把新文档路径并进该领域，写完把原文档缩成目录/指针），再用 evergreen_split_domain '
+      + '把注册表拆开。合并和拆分同等重要，不要只合不拆；一次最多拆一个领域。',
+    '4. 读 .dsh-evergreen/history/ 的新增行，核对领域文档写的是现状：重复的合并，'
+      + '过时的条目移到 .dsh-evergreen/archive/（保留，不删除）。',
+    '5. 再调用一次 evergreen_index 重建清单。',
+    '6. 覆盖写 .dsh-evergreen/dreams.md：本次合并/拆分了哪些领域、修剪了什么、遗留提案、下一步关注。'
+      + '只保留最新，不要读旧梦报。',
     '',
     `已有领域：${domainList}`,
     `预算：${budget}；超预算立即停止，并在 dreams.md 里说明停在哪一步。`,
-    '纪律：只整理已有事实；归档不删除；不修改 AGENTS.md（指令层只出提案）；不遍历全库。',
+    '纪律：只整理已有事实；归档不删除；不修改 AGENTS.md 或 AGENTS.local.md'
+      + '（前者只出提案，后者由插件生成）；不遍历全库；拆分只动明显混杂的领域。',
   ].join('\n')
 }
 
@@ -124,12 +129,13 @@ async function record(ws: string, record: DreamRecord): Promise<void> {
 }
 
 /** Register `evergreen_dream`; only mounted when the Schedule service is present. */
-export function registerDreamTool(ctx: Context): void {
+export function registerDreamTool(ctx: Context, settings: EvergreenConfig): void {
+  const when = ({ agent }: { agent: unknown }) => enabledForAgent(agent, settings)
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'evergreen_dream',
     description:
       '安排梦周期：每次触发都开一条全新 session，在同一个工作区整理领域知识、归档过期项、'
-      + '重建索引，并覆盖写 .dsh/memory/dreams.md。重复调用会更新同一个任务，不会叠加。',
+      + '重建 AGENTS.local.md 清单，并覆盖写 .dsh-evergreen/dreams.md。重复调用会更新同一个任务，不会叠加。',
     parameters: {
       everyHours: {
         type: 'integer',
@@ -174,5 +180,5 @@ export function registerDreamTool(ctx: Context): void {
         return `梦未排程：${(error as Error).message}。这个 Host 需要能够创建会话（通常只有 Web 宿主可以）。`
       }
     },
-  })))
+  }), { when }))
 }

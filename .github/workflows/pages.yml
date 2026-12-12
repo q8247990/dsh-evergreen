@@ -1,0 +1,34 @@
+name: pages
+
+on:
+  push:
+    branches: [main]
+    paths: ['market/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Refuse a placeholder index
+        run: |
+          node -e "const j=require('./market/index.json');const bad=j.plugins.flatMap(p=>p.versions).filter(v=>!v.publishTimestamp);if(bad.length){console.error('publishTimestamp is a placeholder for',bad.map(v=>v.version).join(', '));process.exit(1)}"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: market
+      - id: deploy
+        uses: actions/deploy-pages@v4

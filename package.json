@@ -1,7 +1,7 @@
 {
   "name": "dsh-evergreen",
   "version": "0.1.0",
-  "description": "Evergreen workspace memory for DeepSeek Harness — named areas, proposals instead of silent writes to unnamed paths, one-line freshness hints, and a scheduled dream session that merges areas. · 让同一工作区的每个 session 始终在同一页上：命名区域、未覆盖写入转提案、一行新鲜度提示、定时梦 session 负责合并。",
+  "description": "Shared current state for every session in one DeepSeek Harness workspace — register knowledge by topic in plain Markdown, AI writes outside a topic become proposals you approve, changes leave a one-line timeline, and a scheduled tidy-up merges duplicates and archives stale parts. · 让同一个工作区里的每条会话都从同一份现状开始：知识按主题登记成 Markdown、AI 写到没登记的地方先给你审阅、改动自动留痕、重复过时的定期自己收。",
   "type": "module",
   "main": "./lib/index.js",
   "exports": {
@@ -10,9 +10,12 @@
   },
   "files": [
     "lib",
+    "locale",
     "cordis.patch.yml",
     "icon.svg",
     "docs",
+    "MARKET.md",
+    "MARKET.zh.md",
     "README.md",
     "README.zh.md",
     "LICENSE"
@@ -22,14 +25,33 @@
     "dsh": ">=0.2.3-alpha.2"
   },
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/q8247990/dsh-evergreen.git"
+  },
+  "homepage": "https://github.com/q8247990/dsh-evergreen#readme",
+  "bugs": {
+    "url": "https://github.com/q8247990/dsh-evergreen/issues"
+  },
   "keywords": [
     "dsh",
     "dsh-plugin",
     "deepseek-harness",
     "memory",
     "knowledge",
+    "knowledge-base",
     "workspace",
-    "teams"
+    "teams",
+    "notes",
+    "pkm",
+    "second-brain",
+    "obsidian",
+    "markdown",
+    "documentation",
+    "runbook",
+    "postmortem",
+    "decision-log",
+    "handover"
   ],
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.2.0-alpha.1",
@@ -60,6 +82,9 @@
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/",
+    "release:check": "node scripts/check-release.mjs",
+    "release:verify": "node scripts/check-release.mjs --verify",
+    "release:stamp": "node scripts/stamp-index.mjs",
     "prepack": "pnpm build"
   },
   "devDependencies": {

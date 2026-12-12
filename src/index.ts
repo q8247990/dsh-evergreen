@@ -16,6 +16,7 @@ export const Config = z.object({
   hintEnabled: z.boolean().default(true).description('读前新鲜度提示'),
   gateEnabled: z.boolean().default(true).description('没有被任何领域覆盖的写入自动转提案'),
   historyEnabled: z.boolean().default(true).description('领域内写入成功后追加 history 行'),
+  workspaces: z.array(z.string()).default([]).description('只在列出的工作区生效（绝对路径；留空或填 * 表示全部）'),
 })
 
 export function apply(ctx: Context, config: Partial<EvergreenConfig> = {}): void {
@@ -23,8 +24,9 @@ export function apply(ctx: Context, config: Partial<EvergreenConfig> = {}): void
     hintEnabled: config.hintEnabled ?? true,
     gateEnabled: config.gateEnabled ?? true,
     historyEnabled: config.historyEnabled ?? true,
+    workspaces: config.workspaces ?? [],
   }
-  registerTools(ctx)
+  registerTools(ctx, settings)
   installHooks(ctx, settings)
 }
 

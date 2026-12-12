@@ -2,12 +2,12 @@
 
 import path from 'node:path'
 import { nearbyDomains, formatNearby } from './nearby.js'
-import { displayPath, isInside, memoryDir } from './paths.js'
+import { displayPath, docsDir, isInside, memoryDir } from './paths.js'
 import { domainForPath } from './store.js'
 import type { DomainRecord } from './types.js'
 
-/** The instruction layer is human-curated: writes only ever become proposals. */
-const INSTRUCTIONS_FILE = 'AGENTS.md'
+/** The instruction layer is human-curated; AGENTS.local.md is the plugin's generated overlay. */
+const INSTRUCTION_FILES = new Set(['AGENTS.md', 'AGENTS.local.md'])
 
 /** One intercepted tool call and the workspace files it would touch. */
 export interface WriteIntent {
@@ -61,12 +61,16 @@ export type GateOutcome =
 
 function memoryExempt(ws: string, abs: string): boolean {
   const memory = path.resolve(memoryDir(ws))
+  // Domain docs live inside the state directory in the new layout; they are
+  // knowledge, not plugin state, so they still need a domain to cover them.
+  const docs = path.resolve(docsDir(ws))
+  if (abs === docs || abs.startsWith(docs + path.sep)) return false
   if (abs === memory || !abs.startsWith(memory + path.sep)) return false
   return path.basename(abs) !== 'domains.json'
 }
 
 export function isInstructions(abs: string): boolean {
-  return path.basename(abs) === INSTRUCTIONS_FILE
+  return INSTRUCTION_FILES.has(path.basename(abs))
 }
 
 /**
