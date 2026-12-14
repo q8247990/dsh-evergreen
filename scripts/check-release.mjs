@@ -104,7 +104,6 @@ for (const required of [
   'locale',
   'cordis.patch.yml',
   'icon.svg',
-  'docs',
   'MARKET.md',
   'MARKET.zh.md',
   'README.md',
@@ -113,6 +112,8 @@ for (const required of [
 ]) {
   if (!covered(required)) err(`package.json "files" does not ship ${required}`)
 }
+// docs/ are maintainer records (specs, plans, audits) — the installed package must not carry them.
+if (covered('docs')) err('package.json "files" ships docs/ — maintainer docs must not be packaged')
 if (existsSync(join(root, 'lib'))) ok('lib/ is built')
 else warn('lib/ is missing: run `pnpm build` (prepack does it for publish, but tests need it)')
 for (const entry of ['main', 'exports']) {

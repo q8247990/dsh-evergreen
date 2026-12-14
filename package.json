@@ -1,6 +1,6 @@
 {
   "name": "dsh-evergreen",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Shared current state for every session in one DeepSeek Harness workspace — register knowledge by topic in plain Markdown, AI writes outside a topic become proposals you approve, changes leave a one-line timeline, and a scheduled tidy-up merges duplicates and archives stale parts. · 让同一个工作区里的每条会话都从同一份现状开始：知识按主题登记成 Markdown、AI 写到没登记的地方先给你审阅、改动自动留痕、重复过时的定期自己收。",
   "type": "module",
   "main": "./lib/index.js",
@@ -13,7 +13,6 @@
     "locale",
     "cordis.patch.yml",
     "icon.svg",
-    "docs",
     "MARKET.md",
     "MARKET.zh.md",
     "README.md",
