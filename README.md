@@ -6,7 +6,7 @@
 > Evergreen**) is [MARKET.md](MARKET.md) / [MARKET.zh.md](MARKET.zh.md) — outcome-first, no
 > internals. This README is for people reading the source: contracts, mechanisms, limits, and
 > what is *not* enforced. Chinese engineering docs: [README.zh.md](README.zh.md),
-> [docs/](docs/)（中文）.
+> [docs/DOMAINS.md](docs/DOMAINS.md)（中文）.
 
 Installed from the marketplace (npm `dsh-evergreen`, index `market/index.json`), or by hand —
 see [Install](#install).
@@ -15,12 +15,12 @@ see [Install](#install).
 
 ## What it is
 
-One shared, area-scoped knowledge layer over a single workspace. An **area** is a name plus a
+One shared, area-scoped knowledge and context layer over a single workspace. An **area** is a name plus a
 set of paths — "which files this knowledge covers". Writes inside a covered path land directly;
 writes outside become reviewable **proposals**; a one-line hint before each step names files
 this session read that have since changed; the area list is generated into `AGENTS.local.md`,
-which DSH injects; a periodic **dream** session merges or splits areas, archives stale entries,
-and rebuilds the list.
+which DSH injects; an activity-triggered **dream** session merges or splits areas, archives stale
+entries, and rebuilds the list.
 
 **Who it fits** (matched by behaviour, not job title): people who keep a long-lived knowledge
 folder — notes/vault, runbooks and postmortems, decision logs and handovers, research or
@@ -68,9 +68,9 @@ stored anywhere else.
 Area tools are for the model to call; a person asks in ordinary language:
 
 ```text
-Register HOSTS.md as an area called "Hosts".
-Keep inference notes in an area called "Inference stack", as its own document.
-Every day at 03:00, tidy this workspace yourself — a light run.
+Register RUNBOOK.md as an area called "Runbooks".
+Keep model notes in an area called "Model service", as its own document.
+Tidy this workspace whenever knowledge changes — a light run.
 ```
 
 New workspaces keep domain docs under `.dsh-evergreen/docs/`; existing documents may stay where
@@ -79,13 +79,13 @@ already exists, so write it in words that describe the knowledge.
 
 What follows from opening an area:
 
-- writing `.dsh-evergreen/docs/HOSTS.md` or anything under `.dsh-evergreen/docs/inference/`
+- writing `.dsh-evergreen/docs/RUNBOOK.md` or anything under `.dsh-evergreen/docs/models/`
   succeeds directly;
 - writing `notes/scratch.md` is denied and its content is saved under
   `.dsh-evergreen/proposals/`, with a hint to register an area if it will last;
 - a file this session read that changed elsewhere produces one line —
-  `[常青] .dsh-evergreen/docs/HOSTS.md 已在 11:07 更新；需要最新内容请重读。` — before the next step;
-- `.dsh-evergreen/history/Hosts.md` gains one line per covered write.
+  `[常青] .dsh-evergreen/docs/RUNBOOK.md 已在 11:07 更新；需要最新内容请重读。` — before the next step;
+- `.dsh-evergreen/history/Runbooks.md` gains one line per covered write.
 
 ## How it works
 
@@ -178,16 +178,64 @@ The full policy is in [docs/DOMAINS.md](docs/DOMAINS.md)（中文）.
 
 ### Dream
 
-`evergreen_dream` creates or updates **one** scheduled task per workspace (view → edit with
-`expectedUpdatedAt`, one retry on `schedule_conflict`); every run opens a fresh session in the
-same workspace via `{kind:'new', create:{cwd}}`, and the task id is recorded only after a
-successful create, so a failure leaves no broken task.
+One task, one session, two wake reasons. `evergreen_dream` creates or updates **one** scheduled
+task per workspace (view → edit with `expectedUpdatedAt`, one retry on `schedule_conflict`) and
+**one dedicated session** per workspace: the destination is `{kind:'new_once', create:{cwd}}`, so
+the first delivery creates that session and every later delivery continues **in the same session** —
+never one session per run. The Host names the created session after the task, so both are called
+**梦** (also the default title; the `new` destination would instead add a launch timestamp). An edit
+rewrites the destination only when the stored one is a legacy `{kind:'new'}` task, which migrates it
+once; otherwise the session one run created is the one the next run uses. The task id is recorded
+only after a successful create, so a failure leaves no broken task.
 
-The run is given a bounded, self-contained prompt: light sleep says "≤3 minutes, ≤50 entries",
-deep sleep "≤15 minutes, ≤200 entries"; merge overlapping, duplicate, or one-or-two-file areas;
-split areas that cover unrelated topics; rename unclear names; retire dead ones; archive stale
-entries (never delete); rebuild the list; overwrite `.dsh-evergreen/dreams.md` with the latest
-report.
+If you archive or delete that one session, deliveries fail with `schedule/target-archived`: remove the
+task in the task manager and ask again — with no task stored, a fresh dream session is armed.
+
+**Activity wakes it; the schedule is only the floor.** `everyHours` defaults to 168 (weekly) because
+frequency is no longer how the dream keeps up: after a write to a covered path succeeds, the plugin
+opens a quiet window (`quietMinutes`, default 30) and then asks its own question — *did the change
+record learn of knowledge moving since the last start?* — and if it did, the dream is woken via
+`schedule.run(id)`,
+which **delivers without consuming or moving the occurrence**. So the standing schedule stays exactly
+where it was, and a week of quiet work triggers no activity wake; the weekly heartbeat is the one
+check that still runs. Guards: pending work only (`dreamDue` with
+the age floor excluded); one pending wake per workspace — further writes in the same burst join it
+instead of stacking; never woken by the dream's own writes, or while a run is in flight, or when a
+standing occurrence is due within the quiet window; at least 6 hours between activity wakes (kept in
+`dream.json`, so it survives a restart); re-decided at fire time, so a burst that already
+consolidated inside the window wakes nothing. `events: false` returns to pure-periodic.
+
+**One change record, one cursor.** The workspace already has a change record: DSH's
+`dsh-workspace-changes` snapshots the working tree before and after every top-level turn (plus
+whole-file captures around file-tool edits), announces the changed files through a
+`workspace/changes` Session event, and serves each file's turn-start/turn-end comparison. It keeps
+those summaries only while that Session lives, so as each turn ends the plugin copies the
+knowledge-file part — path, line counts, a bounded comparison excerpt — into
+`.dsh-evergreen/changes.jsonl`. That record is the only change source the dream consults; the dream
+ledger (`.dsh-evergreen/dream-ledger.json`) stores just its position in it: the sequence `mark` it
+has looked up to, the `pending` work list not yet reported, the mtime of `domains.json` at the last
+completed run, and the one dream Session's id so its own consolidation is never new work. `mark`
+is written when a run **starts**, so anything recorded while the dream is still working stays newer
+than it and is seen next time; `pending` is cleared when the report is written, so an interrupted
+run is retried instead of lost. The decision is deterministic code, not a model judgement: a record entry after
+the mark (the work list — those files plus their comparison excerpts), a changed registry, and for
+the fallback check only, age since the last start. Overlap count, area count, document size and a
+covered path that vanished are advisories, never triggers — a dream cannot make them false by
+running. Nothing recorded and an unchanged registry means no activity wake at all; the weekly
+heartbeat is the one check that still catches drift the turn recorder cannot see: hand edits
+outside a turn, and shell work outside a repository.
+
+The run's first step is a check: `evergreen_dream_check` (phase `ask` by default) answers
+该整理 / 不用整理 with the reason and the work list. `phase: 'start'` records the mark and returns
+that work list; `phase: 'end'` (also triggered automatically when the report is written) clears it.
+On 不用整理 the session replies with that one line and stops — no other tool call, and no report
+written, so the next real trigger is not muted either. On 该整理 it works the bounded, self-contained
+prompt: light sleep "≤3 minutes, ≤50 entries", deep sleep "≤15 minutes, ≤200 entries"; merge
+overlapping, duplicate, or one-or-two-file areas; split areas covering unrelated topics; rename
+unclear names; retire dead ones; archive stale entries (never delete); rebuild the list; overwrite
+`.dsh-evergreen/dreams.md`, whose first line records the trigger and the check verdict. Because the
+session is reused, it is also told not to recap the previous dream. The prompt no longer embeds the
+area list — the delivered text is what the task stored, so a baked list is a map of weeks ago.
 
 Those budgets are **instructions to the model, not limits the plugin enforces** — there is no
 timer, counter, or hard stop in the code. The same is true of the archiving itself: the code
@@ -220,7 +268,8 @@ dependencies, and assignment stay in `@deepseek-ai/dsh-agent-team`.
 | `evergreen_apply_proposal` | apply a pending `write`/`edit` proposal (`force` to skip the coverage check) |
 | `evergreen_history` | append a one-line note to an area's history |
 | `evergreen_teams` | align Team `writeScopes` with areas |
-| `evergreen_dream` | schedule/update the dream session |
+| `evergreen_dream` | one task + one dedicated Session per workspace: weekly fallback, activity trigger |
+| `evergreen_dream_check` | read-only: should the dream run now, and why / why not |
 
 `evergreen_dream` and `evergreen_teams` mount only when their services exist.
 
@@ -237,6 +286,8 @@ and the area rows of the generated overlay — is currently **Chinese**.
     ├── domains.json       # registry: name / paths (tools only)
     ├── dream.json         # the one dream task for this workspace
     ├── dreams.md          # latest dream report (overwritten each run)
+    ├── changes.jsonl      # knowledge files each turn changed (from DSH workspace-changes)
+    ├── dream-ledger.json  # the dream's cursor into that record
     ├── history/<name>.md  # append-only lines
     ├── history/archive/   # merged/split/renamed/removed history
     └── proposals/         # <id>.json + <id>.md per intercepted write
@@ -252,7 +303,9 @@ the workspace.
 | `hintEnabled` | `true` | one-line freshness hint before a step | sessions may work from a stale read |
 | `gateEnabled` | `true` | uncovered writes become proposals | writes land anywhere, unreviewed |
 | `historyEnabled` | `true` | append a history line after a covered write | no timeline; `evergreen_history` still works |
-| `workspaces` | `[]` (all) | absolute workspace directories this plugin acts in | a workspace outside the list sees no tools, hints, gate, or history |
+| `enabledWorkspaces` | unset = all | explicit list of workspace directories to act in; `["*"]` means all, `[]` means none | a workspace outside the list sees no tools, hints, gate, or history |
+| `disabledWorkspaces` | `[]` | explicit workspaces to exclude; wins over the enabled list; `["*"]` disables all | — |
+| `workspaces` | deprecated | legacy alias: empty or `["*"]` meant all, otherwise only the listed workspaces | use `enabledWorkspaces` instead |
 
 ```yaml
 - id: dsh-evergreen
@@ -260,21 +313,28 @@ the workspace.
     hintEnabled: true
     gateEnabled: true
     historyEnabled: true
-    workspaces:
+    enabledWorkspaces:
       - /home/me/ops
+    disabledWorkspaces:
+      - /home/me/scratch
 ```
 
 ### Per-workspace activation
 
-DSH mounts a plugin once per **profile**, not per workspace. `workspaces` narrows the mount to
-the directories you name, so one profile can run several workspaces with the plugin on in some
-and completely absent in the others:
+DSH mounts a plugin once per **profile**, not per workspace. `enabledWorkspaces` and
+`disabledWorkspaces` make the scope explicit, so one profile can run several workspaces with the
+plugin on in some and completely absent in the others:
 
-- an empty list (the default) or a `*` entry means every workspace — the behaviour before this
-  key existed; set the list explicitly to scope it;
+- `enabledWorkspaces: ["*"]` enables every workspace; `enabledWorkspaces: []` enables none. When
+  the key is omitted, the historical behaviour is kept: every workspace is enabled;
+- `disabledWorkspaces` is subtracted after the enabled list, so a workspace listed in both is off,
+  and `disabledWorkspaces: ["*"]` turns the plugin off everywhere without removing the list;
+- the deprecated `workspaces` key still works for existing profiles: empty or `["*"]` meant every
+  workspace, and a non-empty list was an allowlist. If both keys are present, `enabledWorkspaces`
+  wins. New configurations should use the two explicit keys;
 - entries are compared after `path.resolve`, so use the workspace directory itself (the same
   path DSH shows in the sidebar); a leading `~/` expands to the host user's home;
-- outside the list the twelve tools are not registered into the prompt at all (no schema or
+- outside the list the tools are not registered into the prompt at all (no schema or
   token cost), and the freshness hint, write gate, and history hooks return immediately;
 - disabling a workspace deletes nothing: `.dsh-evergreen/` and the generated `AGENTS.local.md`
   stay on disk, and adding the path back restores the previous state. Remove `AGENTS.local.md`
@@ -289,12 +349,13 @@ and completely absent in the others:
 - **Workspace only.** Paths outside it are not governed.
 - **The document is the source of truth.** Knowledge lives in area documents; the session log is
   the audit trail. New facts replace old ones; history keeps timestamps.
-- **Dream is upstream of a Session-creating Host**, and its budgets are prompt-level (see
-  [Dream](#dream)).
+- **Dream is upstream of a Session-creating Host**, and its budgets are prompt-level. The due decision
+  itself is local filesystem code; a quiet workspace gets no activity wake, only the weekly fallback
+  check (see [Dream](#dream)).
 - **Team scopes are advisory**; overlap produces proposals, not locks.
 - **`apply_patch` proposals are recorded, not replayed**; only `write`/`edit` proposals apply by tool.
 - **The registry has no file lock.** Concurrent `open`/`merge`/`split` from several sessions can
-  lose an update (known trade-off, tracked in [docs/AUDIT-2026-12-10.md](docs/AUDIT-2026-12-10.md)（中文）).
+  lose an update (known trade-off).
 - **Read sets are per process.** A Host restart forgets what sessions had read.
 
 ## Development
@@ -302,15 +363,11 @@ and completely absent in the others:
 ```bash
 pnpm install
 pnpm build
-node --test test/          # 31 smoke tests
-dsh --profile evergreentest --dump-config | grep dsh-evergreen
+node --test test/          # 37 smoke tests
+dsh --profile verify --dump-config | grep dsh-evergreen
 ```
 
-Docs map: [docs/SPEC.md](docs/SPEC.md) concept spec and hook contracts ·
-[docs/DOMAINS.md](docs/DOMAINS.md) area policy · [docs/OVERVIEW.md](docs/OVERVIEW.md) design
-rationale · [docs/PLAN.md](docs/PLAN.md) acceptance checklist · [docs/PUBLISH.md](docs/PUBLISH.md)
-release and index hosting · [docs/AUDIT-2026-12-10.md](docs/AUDIT-2026-12-10.md) audit notes
-(all of `docs/` is currently Chinese).
+Docs map: [docs/DOMAINS.md](docs/DOMAINS.md) area policy (Chinese).
 
 ## License
 

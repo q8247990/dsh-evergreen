@@ -3,3 +3,10 @@ lib/
 *.log
 .DS_Store
 *.tgz
+
+# Maintainer design/release docs stay local; this is a public repository.
+docs/SPEC.md
+docs/OVERVIEW.md
+docs/PLAN.md
+docs/PUBLISH.md
+docs/AUDIT-*.md

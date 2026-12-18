@@ -14,9 +14,9 @@
 
 ## 它是什么
 
-一个工作区内共享的、按区域组织的知识层。**区域（领域）**就是一个名字加一组路径——"这块知识覆盖
+一个工作区内共享的、按区域组织的知识与上下文层。**区域（领域）**就是一个名字加一组路径——"这块知识覆盖
 哪些文件"。被覆盖路径的写入直接落盘；区域外的写入变成可审阅**提案**；每一步之前用一行提示点名
-"本会话读过、现在已变"的文件；领域清单生成到 `AGENTS.local.md`，由 DSH 注入；周期运行的 **dream
+"本会话读过、现在已变"的文件；领域清单生成到 `AGENTS.local.md`，由 DSH 注入；由活动叫醒的 **dream
 session** 负责合并/拆分区域、归档过期条目、重建清单。
 
 **适合谁**（按行为识别，不按职业）：长期养一个知识文件夹的人——笔记库/vault、runbook 与事故复盘、
@@ -58,9 +58,9 @@ dsh --profile web plugin why dsh-evergreen             # 看它是被哪一层�
 领域工具是给模型调的，人只需要说人话：
 
 ```text
-把 HOSTS.md 这块主机情况开成一个领域，叫「托管主机」。
-推理相关的记到「推理栈」领域里，单独一份文档。
-每天 03:00 自己整理一次这个工作区，浅整理就行。
+把 RUNBOOK.md 这块部署流程开成一个领域，叫「部署手册」。
+模型相关的记到「模型服务」领域里，单独一份文档。
+领域知识有改动时就自己整理一次，浅整理就行。
 ```
 
 新工作区的 domain docs 放 `.dsh-evergreen/docs/`；已有文档可以留在原路径。名字是领域的唯一句柄：
@@ -68,11 +68,11 @@ dsh --profile web plugin why dsh-evergreen             # 看它是被哪一层�
 
 开了一个领域之后：
 
-- 写 `.dsh-evergreen/docs/HOSTS.md`，或 `.dsh-evergreen/docs/inference/` 下的任何文件，直接成功；
+- 写 `.dsh-evergreen/docs/RUNBOOK.md`，或 `.dsh-evergreen/docs/models/` 下的任何文件，直接成功；
 - 写 `notes/scratch.md` 会被拒绝，内容原样存进 `.dsh-evergreen/proposals/`，并提示"会长用就先开领域"；
 - 本会话读过的文件在别处被改了，下一步前会得到一行
-  `[常青] .dsh-evergreen/docs/HOSTS.md 已在 11:07 更新；需要最新内容请重读。`；
-- `.dsh-evergreen/history/托管主机.md` 在每次领域内写入成功后多一行。
+  `[常青] .dsh-evergreen/docs/RUNBOOK.md 已在 11:07 更新；需要最新内容请重读。`；
+- `.dsh-evergreen/history/部署手册.md` 在每次领域内写入成功后多一行。
 
 ## 工作方式
 
@@ -153,12 +153,44 @@ DSH 的指令插件默认把 `AGENTS.local.md` 列在 `localInstructionFileCandi
 ### 梦
 
 `evergreen_dream` 每个工作区只创建或更新**一条**周期任务（view → edit 带 `expectedUpdatedAt`，
-遇到 `schedule_conflict` 重读重试一次）；每次触发用 `{kind:'new', create:{cwd}}` 在同一工作区开一条
-全新 session；只有创建成功才记录任务 id，因此失败不会留下坏任务。
+遇到 `schedule_conflict` 重读重试一次），每个工作区也只对应**一条专用 session**：目的地是
+`{kind:'new_once', create:{cwd}}`——第一次触发建出那条会话，之后每次都在**同一条会话**里继续，
+绝不再一次开一条。宿主会把新建的会话命名成任务标题，所以任务与会话都叫**梦**（这也是默认标题；
+用 `new` 才会在名字后面追加启动时间）。更新任务时，只有现存目的地是旧的 `{kind:'new'}` 才会改写它，
+就此完成一次迁移；其余情况都保留目的地，上一次建的那条会话就是下一次用的那条。只有创建成功才记录
+任务 id，因此失败不会留下坏任务。
 
-它的提示词自包含且有界：浅睡写"≤3 分钟、≤50 条目"，深睡写"≤15 分钟、≤200 条目"；要求它合并重叠/
-重复/只剩一两个文件的区域，拆分主题不相干的区域，改掉说不清的名字，退役已死的，归档过时条目（不删除），
-重建清单，并覆盖写 `.dsh-evergreen/dreams.md`。
+如果你把这条会话归档或删除了，投递会以 `schedule/target-archived` 失败：在任务管理器里删掉那条任务，
+再排一次即可——没有留存任务时，会重新排出一条新的梦会话。
+
+**一条任务、一条会话、两种醒法。** 任务本身只是**兜底心跳**，默认每 168 小时（7 天）一次：被叫醒的
+主要原因不再是周期，而是**领域内真的写了东西**。插件在自己的写入口看到一次领域内写入成功后，会开一个
+写入静默窗（`quietMinutes`，默认 30 分钟），然后重新问一次"变更记录里、上次开始整理之后，知识动了吗"；
+答案是要，就用 `schedule.run(id)` 唤醒一次——**它只投递一次，不消耗也不移动那条任务原本的排程**。所以一周没动静就没有
+活动唤醒；只有那条兜底心跳每周照常核对一次。`events: false` 回到纯周期模式。护栏：只在真有未整理工作时才排；一个工作区同时只有一个待触发
+窗口（同批写入是并进来，不是叠上去）；梦自己写的、正在跑一轮时、或原排程就在静默窗内，都不排；两次
+活动唤醒至少隔 6 小时（记在 `dream.json`，重启也认）；到点还会**重新判定一次**，所以窗口内活儿已经被
+干完的，就不叫了。
+
+**一份变更记录，一个游标。** 工作区本来就有变更记录：DSH 的 `dsh-workspace-changes` 在每轮顶层级对话
+前后各拍一次工作树（仓库外则捕获文件工具改动的整份文件），用 `workspace/changes` 会话事件宣告改了什么，
+并按需服务每个文件该轮起止的对比。那些摘要只在会话存活期间保留，所以每轮结束时，插件把其中的**知识文件**
+部分——路径、行数、有界的改动摘录——抄进 `.dsh-evergreen/changes.jsonl`。这份记录是梦唯一的变更来源；
+梦台账（`.dsh-evergreen/dream-ledger.json`）只记它在这份记录里的位置：已看到哪条序号 `mark`、尚未汇报的
+`pending` 工作清单、上次完成整理时 `domains.json` 的 mtime、以及那条专用梦会话的 id（它自己的整理永远不算
+新工作）。`mark` 在**开始整理时**写下，所以整理期间记进来的改动仍然比它新，下次会看到；`pending` 在报告
+写成时才清空，所以被打断的一轮会被重试而不是丢掉。判定是确定性代码、零模型：`mark` 之后有了记录条目
+（工作清单 = 那些文件 + 对比摘录）、注册表变了、以及**仅兜底**才看的距上次开始的时间。重叠数、领域数、
+文档大小、被覆盖的路径消失，都只是提示、绝不触发——梦跑一次不能让它们变假。记录里没有新条目且注册表没变，
+就没有活动唤醒；每周心跳仍然值钱的地方：轮次记录看不见的漂移——不在轮次里的手改、仓库外的 shell 操作。
+
+被叫醒后的第一步是自检：`evergreen_dream_check`（默认 phase=`ask`）给出"该整理 / 不用整理"、理由和工作
+清单；phase=`start` 记下基线并返回工作清单，phase=`end`（报告写成时也会自动触发）清空待办。**不用整理**就只回这一行
+并停下——不调别的工具、**不写报告**（写了就把下次该醒的时机一起免掉了）。**该整理**才执行那份自包含、
+有界的任务：浅睡"≤3 分钟、≤50 条目"、深睡"≤15 分钟、≤200 条目"；合并重叠/重复/只剩一两个文件的领域，
+拆分主题不相干的领域，改掉说不清的名字，退役已死的，归档过时条目（不删除），重建清单，最后覆盖写
+`.dsh-evergreen/dreams.md`，开头一行记本次触发方式与自检结论。因为这条会话是复用的，也要求它不复述上次
+过程、不读旧梦报。任务提示里**不再烤进领域列表**——投递发的是任务存着的原文，烤进去的地图就是几周前的。
 
 这些预算是**给模型的指令，不是插件强制的限制**——代码里没有计时器、计数器或硬停。归档同理：代码只归档
 *历史文件*，把过时条目搬进 `.dsh-evergreen/archive/` 是梦被要求做的事，那个目录不由插件创建。
@@ -187,7 +219,8 @@ Team 任务的写权（writeScopes）是建议性的。dsh-evergreen 读取它�
 | `evergreen_apply_proposal` | 应用 pending 的 `write`/`edit` 提案（`force` 跳过覆盖校验） |
 | `evergreen_history` | 给某个领域的历史加一条说明 |
 | `evergreen_teams` | 对齐 Team 写权与领域 |
-| `evergreen_dream` | 排程/更新梦任务 |
+| `evergreen_dream` | 一个工作区一条任务 + 一条专用会话：每周兜底 + 活动触发 |
+| `evergreen_dream_check` | 只读：现在该不该整理，以及为什么 |
 
 `evergreen_dream` 与 `evergreen_teams` 只在对应服务存在时注册。
 
@@ -203,6 +236,8 @@ Team 任务的写权（writeScopes）是建议性的。dsh-evergreen 读取它�
     ├── domains.json       # 注册表：名字 / 路径（只能走工具）
     ├── dream.json         # 本工作区唯一一条梦任务
     ├── dreams.md          # 最近一次梦报告（每次覆盖）
+    ├── changes.jsonl      # 每轮改动的知识文件（来自 DSH workspace-changes）
+    ├── dream-ledger.json  # 梦在这份变更记录里的游标
     ├── history/<名字>.md   # 只追加
     ├── history/archive/   # 合并/拆分/改名/退役时的历史
     └── proposals/         # 每次被拦截写入的 <id>.json + <id>.md
@@ -217,7 +252,9 @@ Team 任务的写权（writeScopes）是建议性的。dsh-evergreen 读取它�
 | `hintEnabled` | `true` | 每步之前一行新鲜度提示 | 会话可能拿旧内容继续干活 |
 | `gateEnabled` | `true` | 未覆盖的写入转提案 | 任何位置都能直接写，无人审阅 |
 | `historyEnabled` | `true` | 领域内写入成功后追加一行历史 | 没有时间线；`evergreen_history` 仍可用 |
-| `workspaces` | `[]`（全部） | 只在这些工作区生效（绝对路径） | 列表外的工作区看不到工具、提示、拦截与历史 |
+| `enabledWorkspaces` | 省略 = 全部 | 显式启用的工作区（绝对路径）；`["*"]` 全部，`[]` 一个都不启用 | 列表外的工作区看不到工具、提示、拦截与历史 |
+| `disabledWorkspaces` | `[]` | 显式禁用的工作区；优先于启用列表；`["*"]` 全部禁用 | — |
+| `workspaces` | 已弃用 | 旧键：留空或 `["*"]` 表示全部，否则只启用列出的工作区 | 请改用 `enabledWorkspaces` |
 
 ```yaml
 - id: dsh-evergreen
@@ -225,18 +262,26 @@ Team 任务的写权（writeScopes）是建议性的。dsh-evergreen 读取它�
     hintEnabled: true
     gateEnabled: true
     historyEnabled: true
-    workspaces:
+    enabledWorkspaces:
       - /home/me/ops
+    disabledWorkspaces:
+      - /home/me/scratch
 ```
 
 ### 按工作区启用
 
-DSH 的插件是**按 profile 挂载**的，不是按工作区。`workspaces` 把挂载收窄到你列出的目录，
-于是一个 profile 可以同时跑多个工作区：有的开着插件，有的完全看不到它。
+DSH 的插件是**按 profile 挂载**的，不是按工作区。`enabledWorkspaces` 与
+`disabledWorkspaces` 把生效范围写成显式配置，于是一个 profile 可以同时跑多个工作区：
+有的开着插件，有的完全看不到它。
 
-- 留空（默认）或填 `*` 表示全部工作区——这是加这个键之前的行为；要收窄请显式列目录；
+- `enabledWorkspaces: ["*"]` 表示全部工作区，`enabledWorkspaces: []` 表示一个都不启用；
+  省略这个键时保留历史行为，即全部工作区都启用；
+- `disabledWorkspaces` 从启用列表里扣掉，所以同一个工作区两边都写就是禁用；
+  `disabledWorkspaces: ["*"]` 等于全局关掉，不用清空启用列表；
+- 已弃用的 `workspaces` 键继续兼容旧 profile：留空或 `["*"]` 表示全部，非空就是启用列表；
+  两个键同时写时以 `enabledWorkspaces` 为准。新配置请用这两个显式键；
 - 条目按 `path.resolve` 后比较，填工作区目录本身（侧栏里显示的那个路径）；`~/xxx` 会展开成家目录；
-- 列表之外，十二个工具**根本不会注册进提示词**（不占 schema / token），新鲜度提示、写入拦截、
+- 列表之外，工具**根本不会注册进提示词**（不占 schema / token），新鲜度提示、写入拦截、
   历史钩子也直接放行；
 - 停用不会删任何东西：`.dsh-evergreen/` 和生成的 `AGENTS.local.md` 都还在，把路径加回去就恢复
   原状态；停用期间想清掉自动注入的清单，手工删 `AGENTS.local.md`；
@@ -247,11 +292,10 @@ DSH 的插件是**按 profile 挂载**的，不是按工作区。`workspaces` �
 - **协作层，不是安全边界。** `bash` 和手工编辑绕过检查，任何会话都能开区域。
 - **只在工作区内。** 工作区外的路径不受管。
 - **文档即事实源。** 知识在领域文档里，session 日志是审计线索；新事实替换旧事实，历史保留时间。
-- **梦依赖能创建会话的宿主**，且预算只是提示级（见[梦](#梦)）。
+- **梦依赖能创建会话的宿主**，预算只是提示级；但"该不该跑"的判定是本地文件代码，没事时只有每周一次的兜底核对（见[梦](#梦)）。
 - **Team 写权是建议性的**；重叠产生提案，不产生锁。
 - **`apply_patch` 提案只记录不重放**；只有 `write`/`edit` 提案能被工具应用。
-- **注册表没有文件锁。** 多个会话同时 `open`/`merge`/`split` 理论上会丢更新（已知取舍，记录在
-  [docs/AUDIT-2026-12-10.md](docs/AUDIT-2026-12-10.md)）。
+- **注册表没有文件锁。** 多个会话同时 `open`/`merge`/`split` 理论上会丢更新（已知取舍）。
 - **读集合按进程存在。** 宿主重启会忘记各会话读过什么。
 
 ## 开发
@@ -259,14 +303,11 @@ DSH 的插件是**按 profile 挂载**的，不是按工作区。`workspaces` �
 ```bash
 pnpm install
 pnpm build
-node --test test/          # 31 项 smoke
-dsh --profile evergreentest --dump-config | grep dsh-evergreen
+node --test test/          # 37 项 smoke
+dsh --profile verify --dump-config | grep dsh-evergreen
 ```
 
-文档地图：[docs/SPEC.md](docs/SPEC.md) 概念规格与钩子契约 ·
-[docs/DOMAINS.md](docs/DOMAINS.md) 领域策略 · [docs/OVERVIEW.md](docs/OVERVIEW.md) 设计理由 ·
-[docs/PLAN.md](docs/PLAN.md) 验收清单 · [docs/PUBLISH.md](docs/PUBLISH.md) 发布与索引托管 ·
-[docs/AUDIT-2026-12-10.md](docs/AUDIT-2026-12-10.md) 代码审计。
+文档地图：[docs/DOMAINS.md](docs/DOMAINS.md) 领域策略。
 
 ## 许可
 

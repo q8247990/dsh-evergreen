@@ -5,8 +5,8 @@
     "zh": "常青"
   },
   "description": {
-    "en": "A workspace knowledge layer: topics registered by name, AI writes outside them reviewed first.",
-    "zh": "工作区知识层：知识按主题登记，AI 写到没登记的地方先给你审阅。"
+    "en": "A shared workspace knowledge and context layer: topics registered by name, AI writes outside them reviewed first.",
+    "zh": "工作区共享知识与上下文层：知识按主题登记，AI 写到没登记的地方先给你审阅。"
   },
   "metadata": {
     "categories": {
@@ -65,6 +65,30 @@
           "en": "Plain Markdown",
           "zh": "纯文本 Markdown"
         }
+      },
+      "agent-memory": {
+        "title": {
+          "en": "Agent memory",
+          "zh": "智能体记忆"
+        }
+      },
+      "project-memory": {
+        "title": {
+          "en": "Project memory",
+          "zh": "项目记忆"
+        }
+      },
+      "knowledge-management": {
+        "title": {
+          "en": "Knowledge management",
+          "zh": "知识管理"
+        }
+      },
+      "context": {
+        "title": {
+          "en": "Context",
+          "zh": "上下文"
+        }
       }
     }
   },
@@ -76,8 +100,8 @@
         "zh": "常青"
       },
       "description": {
-        "en": "Every session in one workspace starts from the same current state: knowledge registered by topic, AI writes outside it reviewed first, changes logged, duplicates tidied up on a schedule.",
-        "zh": "让同一个文件夹里的所有会话共享同一份现状：知识按主题登记成 Markdown，AI 写到没登记的地方先给你审阅，改动自动留痕，重复过时的它自己收。"
+        "en": "Every session in one workspace starts from the same shared context: knowledge registered by topic, AI writes outside it reviewed first, changes logged, duplicates tidied up on a schedule.",
+        "zh": "让同一个工作区的所有会话共享同一份上下文和现状：知识按主题登记成 Markdown，AI 写到没登记的地方先给你审阅，改动自动留痕，重复过时的它自己收。"
       },
       "icon": "icons/dsh-evergreen.png",
       "author": "clarityai",
@@ -95,7 +119,11 @@
           "documentation",
           "decision-log",
           "runbook",
-          "markdown"
+          "markdown",
+          "agent-memory",
+          "project-memory",
+          "knowledge-management",
+          "context"
         ],
         "keywords": [
           "notes",
@@ -104,6 +132,7 @@
           "second brain",
           "obsidian",
           "knowledge base",
+          "knowledge management",
           "documentation",
           "runbook",
           "postmortem",
@@ -115,6 +144,17 @@
           "plain text",
           "context",
           "shared state",
+          "shared context",
+          "context engineering",
+          "agent memory",
+          "project memory",
+          "workspace memory",
+          "workspace knowledge",
+          "shared memory",
+          "persistent memory",
+          "local-first",
+          "ai agents",
+          "agents md",
           "笔记",
           "知识库",
           "个人知识管理",
@@ -126,7 +166,14 @@
           "交接",
           "现状",
           "留痕",
-          "记忆"
+          "记忆",
+          "智能体记忆",
+          "项目记忆",
+          "共享上下文",
+          "上下文工程",
+          "知识管理",
+          "工作区知识",
+          "常青"
         ]
       },
       "versions": [

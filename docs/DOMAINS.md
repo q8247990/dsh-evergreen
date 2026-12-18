@@ -8,16 +8,16 @@
 
 DSH 里没有向量检索，“检索”就是模型读 `evergreen_domains`（以及新 session 自动注入的 `AGENTS.local.md`）。如果领域只有 `a1b2c3` 或
 `area-2` 这种 id，模型没法按词义判断它和眼前这块新区域是不是同一回事，于是不断新开——重复的
-根源就在这里。名字（`NAS 与访问通道`、`推理栈`）能直接参与语义匹配，`id` 不能。
+根源就在这里。名字（`存储与访问`、`模型服务`）能直接参与语义匹配，`id` 不能。
 
 所以：**名字必填，且它是工具参数**。没有隐藏 id。
 
 ## 开
 
 ```text
-evergreen_open_domain(name="托管主机", paths=[".dsh-evergreen/docs/HOSTS.md"])
-evergreen_open_domain(name="NAS 与访问通道", paths=[".dsh-evergreen/docs/NAS.md", ".dsh-evergreen/docs/NAS_OPENAPI.md"])
-evergreen_open_domain(name="推理栈", paths=[".dsh-evergreen/docs/INFERENCE_STACK.md", ".dsh-evergreen/docs/inference"])
+evergreen_open_domain(name="部署手册", paths=[".dsh-evergreen/docs/RUNBOOK.md"])
+evergreen_open_domain(name="存储与访问", paths=[".dsh-evergreen/docs/STORAGE.md", ".dsh-evergreen/docs/ACCESS_API.md"])
+evergreen_open_domain(name="模型服务", paths=[".dsh-evergreen/docs/MODELS.md", ".dsh-evergreen/docs/models"])
 ```
 
 规则：
@@ -36,8 +36,8 @@ evergreen_open_domain(name="推理栈", paths=[".dsh-evergreen/docs/INFERENCE_ST
 
 开新领域、以及写入被拒时，插件会按三样东西排序给出最多三个候选：
 
-1. 共同目录前缀（`.dsh-evergreen/docs/inference/...` 和 `.dsh-evergreen/docs/inference`）；
-2. 路径里共享的词元（`NAS.md` 与 `NAS_TROUBLESHOOTING.md` 共享 `nas`）；
+1. 共同目录前缀（`.dsh-evergreen/docs/models/...` 和 `.dsh-evergreen/docs/models`）；
+2. 路径里共享的词元（`STORAGE.md` 与 `STORAGE_TROUBLESHOOTING.md` 共享 `storage`）；
 3. 名字里共享的词元。
 
 **只提示，不强制**。选哪个由模型决定；选错也没关系，梦会合并。
@@ -47,12 +47,12 @@ evergreen_open_domain(name="推理栈", paths=[".dsh-evergreen/docs/INFERENCE_ST
 该合的信号（任意两条）：
 
 1. 两个领域的路径互相包含或大量重叠；
-2. 名字已经说不清区别（`NAS` 和 `NAS2`）；
+2. 名字已经说不清区别（`存储` 和 `存储2`）；
 3. 一个领域只剩一两个文件，且和另一个领域总是一起读、一起改；
 4. `AGENTS.local.md` 里同一批路径出现在两个领域。
 
 ```text
-evergreen_merge_domains(into="NAS 与访问通道", from=["NAS2", "NAS OpenAPI"])
+evergreen_merge_domains(into="存储与访问", from=["存储2", "存储接口"])
 ```
 
 做：
@@ -74,7 +74,7 @@ evergreen_merge_domains(into="NAS 与访问通道", from=["NAS2", "NAS OpenAPI"]
 ## 改名
 
 ```text
-evergreen_rename_domain(from="NAS", to="NAS 与访问通道")
+evergreen_rename_domain(from="存储", to="存储与访问")
 ```
 
 注册表与历史文件一起改名；旧历史归档一份；路径不变。名字是句柄，改名后所有工具都用新名字。
@@ -92,9 +92,9 @@ evergreen_rename_domain(from="NAS", to="NAS 与访问通道")
 
 ```text
 evergreen_split_domain(
-  name="推理栈",
+  name="模型服务",
   parts=[
-    { name="推理栈", paths=["INFERENCE_STACK.md"] },
+    { name="模型服务", paths=["MODELS.md"] },
     { name="硬件约束", paths=["HARDWARE_CONSTRAINTS.md"] },
     { name="监控栈", paths=["MONITORING.md"] },
   ],
@@ -105,7 +105,7 @@ evergreen_split_domain(
 
 - 至少两个部分；每个旧路径必须且只能分给一个部分（不会悄悄丢覆盖）；目录路径可以由它的
   全部文件替代，只要有文件没被任何部分覆盖就拒绝；
-- 部分可以并入同目录的新文档路径（`INFERENCE_STACK.md` 的同级新文件）；
+- 部分可以并入同目录的新文档路径（`MODELS.md` 的同级新文件）；
 - 部分可以沿用原名字；其他名字必须未被占用；
 - 原历史移入 `history/archive/`，每个新领域的历史写一条“从「X」拆出”；
 - 注册表一次替换，`AGENTS.local.md` 重建；文档内容不搬移——拆内容仍是调用方的事。
@@ -132,7 +132,7 @@ overlay 与 `AGENTS.md` 一起注入，所以新 session 第一次请求就能�
 ## 梦负责什么
 
 梦的提示词里固定有三步：**合并重叠/重复的领域、拆开混杂的领域、改掉说不清的名字/退役废弃的领域**，
-然后修剪过期条目、重建清单。领域的整洁是周期性的后台工作，不需要每个 session 都做对。
+然后修剪过期条目、重建清单。领域的整洁是梦的活——被活动叫醒，或每周兜底醒一次——不需要每个 session 都做对。
 
 ## 别自欺
 
