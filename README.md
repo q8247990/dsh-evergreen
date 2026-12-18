@@ -11,6 +11,8 @@
 Installed from the marketplace (npm `dsh-evergreen`, index `market/index.json`), or by hand —
 see [Install](#install).
 
+Changelog: [CHANGELOG.md](CHANGELOG.md).
+
 ---
 
 ## What it is
@@ -43,7 +45,7 @@ Requires DSH **0.2.3-alpha.2 or newer** and Node ≥ 20. The marketplace filters
 dsh plugin --profile web add dsh-evergreen
 ```
 
-Right after a release, pin the version (`dsh-evergreen@0.1.0`): `dsh plugin add` resolves
+Right after a release, pin the version (`dsh-evergreen@0.2.0`): `dsh plugin add` resolves
 through pnpm, which skips versions published less than 24 hours ago.
 
 Index source for the Discover tab:
