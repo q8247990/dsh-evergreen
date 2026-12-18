@@ -50,13 +50,13 @@ export function registerTools(ctx: Context, settings: EvergreenConfig): void {
     description:
       '开一个领域，或把路径并进已有领域。领域是「自然语言名字 + 一组路径」：没有 owner、没有 id。'
       + '新布局约定：domain docs 放在 `.dsh-evergreen/docs/` 下；已存在的旧路径仍可用。'
-      + '名字是之后检索和合并的依据，请用能说明这块知识的话（如「NAS 与访问通道」）。'
+      + '名字是之后检索和合并的依据，请用能说明这块知识的话（如「存储与访问」）。'
       + '路径已被覆盖时会直接复用，不会重复开；新开时会列出相近领域供参考。',
     parameters: {
       name: {
         type: 'string',
         required: true,
-        description: '领域名字（自然语言，工作区内唯一），如 "NAS 与访问通道" 或 "推理栈"',
+        description: '领域名字（自然语言，工作区内唯一），如 "存储与访问" 或 "模型服务"',
       },
       paths: {
         type: 'array',
@@ -297,7 +297,7 @@ export function registerTools(ctx: Context, settings: EvergreenConfig): void {
     description: '给某个领域的只追加历史写一条说明（为什么改、旧值是什么）。',
     parameters: {
       domain: { type: 'string', required: true, description: '领域名字' },
-      note: { type: 'string', required: true, description: '一句话说明，如「推理栈切到 512K 上下文」' },
+      note: { type: 'string', required: true, description: '一句话说明，如「模型服务切到 512K 上下文」' },
     },
     output: { schema: { type: 'string' }, render: (_args, value) => text(value) },
     async execute(args, exec) {

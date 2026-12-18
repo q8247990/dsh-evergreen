@@ -5,7 +5,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { evaluateGate, writeIntentOf } from './gate.js'
-import { enabledForAgent, workspaceEnabled } from './enabled.js'
+import { enabledForAgent, isWorkspaceEnabled } from './enabled.js'
 import { absoluteTarget, forgetRead, recordRead, takeHint } from './hint.js'
 import { appendHistory } from './history.js'
 import { displayPath, workspaceOf } from './paths.js'
@@ -14,9 +14,9 @@ import { domainForPath, readDomains } from './store.js'
 import { teamClaims } from './teams.js'
 import type { EvergreenConfig } from './types.js'
 
-/** Tool hooks carry an exec; resolve its workspace and apply the allowlist. */
+/** Tool hooks carry an exec; resolve its workspace and apply the activation policy. */
 function workspaceEnabledOf(exec: any, config: EvergreenConfig): boolean {
-  return workspaceEnabled(workspaceOf(exec), config.workspaces)
+  return isWorkspaceEnabled(workspaceOf(exec), config)
 }
 
 function filePathOf(exec: any): string | undefined {

@@ -88,7 +88,7 @@ export function nearbyDomains(
   return ranked.sort((a, b) => b.score - a.score).slice(0, limit)
 }
 
-/** `「NAS 与访问通道」（NAS.md、NAS_OPENAPI.md）` */
+/** `「存储与访问」（STORAGE.md、ACCESS_API.md）` */
 export function formatNearby(list: Nearby[]): string {
   return list.map(item => `「${item.domain.name}」（${item.domain.paths.join('、')}）`).join('；')
 }

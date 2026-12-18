@@ -27,15 +27,35 @@ export interface ProposalRecord {
   appliedAt?: string
 }
 
-/** Runtime configuration; every field has a schema default. */
+/** One resolved activation policy for a mounted plugin. */
+export interface WorkspaceActivation {
+  /** Workspace directories to act in; `['*']` means all, `[]` means none. */
+  enabled: string[]
+  /** Workspace directories excluded even when enabled; `['*']` disables all. Wins over `enabled`. */
+  disabled: string[]
+}
+
+/** Runtime configuration; every field has a schema default or a documented default. */
 export interface EvergreenConfig {
   hintEnabled: boolean
   gateEnabled: boolean
   historyEnabled: boolean
   /**
-   * Workspace directories this plugin acts in, as absolute paths. Empty (the
-   * default) or a `*` entry means every workspace; otherwise only the listed
-   * workspaces see the tools, hints, gate, and history.
+   * Workspaces this plugin acts in, as absolute paths. `['*']` means every
+   * workspace, `[]` means none, and otherwise only the listed workspaces see
+   * the tools, hints, gate, and history.
    */
-  workspaces: string[]
+  enabledWorkspaces: string[]
+  /** Workspaces excluded even when enabled. `['*']` disables every workspace. */
+  disabledWorkspaces: string[]
+}
+
+/** Config before activation is resolved, including the deprecated `workspaces` key. */
+export interface EvergreenConfigInput extends Partial<EvergreenConfig> {
+  /**
+   * @deprecated Use `enabledWorkspaces`. Legacy allowlist: empty or `['*']`
+   * meant every workspace; otherwise only the listed workspaces were enabled.
+   * Read only when `enabledWorkspaces` is absent.
+   */
+  workspaces?: string[]
 }

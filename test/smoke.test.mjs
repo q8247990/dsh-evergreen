@@ -5,7 +5,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { workspaceEnabled, workspacePathOfAgent } from '../lib/enabled.js'
+import { resolveWorkspaceActivation, workspaceEnabled, workspacePathOfAgent } from '../lib/enabled.js'
 import { formatHint, recordRead, takeHint } from '../lib/hint.js'
 import { evaluateGate } from '../lib/gate.js'
 import { rebuildIndex } from '../lib/index-gen.js'
@@ -14,7 +14,7 @@ import { readDomains, writeDomains } from '../lib/store.js'
 
 async function workspace() {
   const ws = await fs.mkdtemp(path.join(os.tmpdir(), 'evergreen-smoke-'))
-  await fs.writeFile(path.join(ws, 'HOSTS.md'), '# hosts\n')
+  await fs.writeFile(path.join(ws, 'RUNBOOK.md'), '# runbook\n')
   await fs.writeFile(path.join(ws, 'AGENTS.md'), '# instructions\n')
   await fs.mkdir(path.join(ws, 'docs'))
   await fs.writeFile(path.join(ws, 'docs', 'a.md'), '# a\n')
@@ -23,7 +23,7 @@ async function workspace() {
 }
 
 const DOMAINS = [
-  { name: '托管主机', paths: ['HOSTS.md'] },
+  { name: '部署手册', paths: ['RUNBOOK.md'] },
   { name: '文档', paths: ['docs'] },
 ]
 
@@ -53,7 +53,7 @@ test('legacy .dsh/memory migrates to .dsh-evergreen when it is ours', async () =
   await fs.mkdir(legacy, { recursive: true })
   await fs.writeFile(
     path.join(legacy, 'domains.json'),
-    JSON.stringify([{ name: '旧领域', paths: ['HOSTS.md'] }]),
+    JSON.stringify([{ name: '旧领域', paths: ['RUNBOOK.md'] }]),
   )
   await fs.writeFile(path.join(legacy, 'index.md'), '# Evergreen index\n\nold\n')
   const { memoryDir } = await import('../lib/paths.js')
@@ -69,7 +69,7 @@ test('legacy .dsh/dsh-evergreen migrates to .dsh-evergreen', async () => {
   await fs.mkdir(legacy, { recursive: true })
   await fs.writeFile(
     path.join(legacy, 'domains.json'),
-    JSON.stringify([{ name: '旧布局', paths: ['HOSTS.md'] }]),
+    JSON.stringify([{ name: '旧布局', paths: ['RUNBOOK.md'] }]),
   )
   const { memoryDir } = await import('../lib/paths.js')
   assert.equal(memoryDir(ws), path.join(ws, '.dsh-evergreen'))
@@ -90,7 +90,7 @@ test('a foreign .dsh/memory directory is left alone', async () => {
 
 test('gate allows covered paths and plugin state, refuses uncovered and instructions', async () => {
   const ws = await workspace()
-  assert.deepEqual(evaluateGate({ ws, domains: DOMAINS, targets: ['HOSTS.md'] }), { allow: true })
+  assert.deepEqual(evaluateGate({ ws, domains: DOMAINS, targets: ['RUNBOOK.md'] }), { allow: true })
   assert.deepEqual(evaluateGate({ ws, domains: DOMAINS, targets: ['docs/a.md'] }), { allow: true })
   assert.deepEqual(evaluateGate({ ws, domains: DOMAINS, targets: ['.dsh-evergreen/dreams.md'] }), { allow: true })
 
@@ -134,7 +134,7 @@ test('domain docs under .dsh-evergreen/docs still need a domain', async () => {
 
 test('gate reports another owner\'s Team claim as the reason', async () => {
   const ws = await workspace()
-  const claims = new Map([[path.join(ws, 'notes/x.md'), '已被任务 #7「改 HOSTS」占用（owner: 别的会话）']])
+  const claims = new Map([[path.join(ws, 'notes/x.md'), '已被任务 #7「改 RUNBOOK」占用（owner: 别的会话）']])
   const refused = evaluateGate({ ws, domains: DOMAINS, targets: ['notes/x.md'], claims })
   assert.equal(refused.allow, false)
   assert.match(refused.reasons[0], /任务 #7/)
@@ -144,21 +144,21 @@ test('open creates by name, extends the same name, and reuses full coverage', as
   const ws = await workspace()
   const { openDomain } = await import('../lib/lifecycle.js')
 
-  const first = await openDomain(ws, '托管主机', ['HOSTS.md'])
+  const first = await openDomain(ws, '部署手册', ['RUNBOOK.md'])
   assert.equal(first.created, true)
-  assert.equal(first.domain.name, '托管主机')
+  assert.equal(first.domain.name, '部署手册')
 
-  const extended = await openDomain(ws, '托管主机', ['docs/a.md'])
+  const extended = await openDomain(ws, '部署手册', ['docs/a.md'])
   assert.equal(extended.created, false)
-  assert.deepEqual(extended.domain.paths, ['HOSTS.md', 'docs/a.md'])
+  assert.deepEqual(extended.domain.paths, ['RUNBOOK.md', 'docs/a.md'])
 
-  const covered = await openDomain(ws, '另一个名字', ['HOSTS.md', 'docs/a.md'])
+  const covered = await openDomain(ws, '另一个名字', ['RUNBOOK.md', 'docs/a.md'])
   assert.equal(covered.created, false)
-  assert.deepEqual(covered.coveredBy, ['托管主机'])
+  assert.deepEqual(covered.coveredBy, ['部署手册'])
 
-  const nearby = await openDomain(ws, '主机备查', ['HOSTS_BACKUP.md'])
+  const nearby = await openDomain(ws, '手册备查', ['RUNBOOK_BACKUP.md'])
   assert.equal(nearby.created, true)
-  assert.ok(nearby.nearby.some(item => item.domain.name === '托管主机'))
+  assert.ok(nearby.nearby.some(item => item.domain.name === '部署手册'))
 })
 
 test('write proposal survives interception, lists, and applies', async () => {
@@ -268,31 +268,44 @@ test('takeHint reports a changed read exactly once', async () => {
   assert.equal(await takeHint(session, ws), undefined)
 })
 
-test('dream prompt is bounded and names the workspace', async () => {
+test('dream prompt starts with the do-not-run check and never bakes the registry', async () => {
   const { dreamPrompt } = await import('../lib/dream.js')
   const ws = '/tmp/example-ws'
-  const prompt = dreamPrompt(ws, DOMAINS, false)
+  const prompt = dreamPrompt(ws, false)
   assert.match(prompt, /\/tmp\/example-ws/)
   assert.match(prompt, /≤3 分钟、≤50 条目/)
-  assert.match(prompt, /dreams\.md/)
+  assert.match(prompt, /第 0 步：调用 evergreen_dream_check/)
+  assert.match(prompt, /不要调用其它工具、不要写 dreams\.md/)
+  // One Session for the whole workspace: the run is told it continues in the same place.
+  assert.match(prompt, /本工作区唯一的梦会话/)
   assert.match(prompt, /evergreen_merge_domains/)
   assert.match(prompt, /evergreen_split_domain/)
-  assert.doesNotMatch(prompt, /unfiled/)
   assert.match(prompt, /AGENTS\.local\.md/)
-  assert.match(prompt, /「文档」/)
-  const deep = dreamPrompt(ws, [], true)
-  assert.match(deep, /≤15 分钟、≤200 条目/)
-  assert.match(deep, /还没有领域/)
+  // What is delivered is what the task stored, so a baked domain list would be a map of weeks ago.
+  assert.doesNotMatch(prompt, /「文档」|「部署手册」|还没有领域/)
+  assert.match(dreamPrompt(ws, true), /≤15 分钟、≤200 条目/)
 })
 
-test('dream scheduling is idempotent: create once, then edit the same task', async () => {
+test('dream defaults: one weekly heartbeat, activity on, one name', async () => {
+  const { dreamOptions } = await import('../lib/dream.js')
+  assert.deepEqual(dreamOptions({}), {
+    everyHours: 168, deep: false, title: '梦', quietMinutes: 30, events: true,
+  })
+  assert.deepEqual(dreamOptions({ everyHours: 0, quietMinutes: -5, events: false, title: '  ' }), {
+    everyHours: 1, deep: false, title: '梦', quietMinutes: 1, events: false,
+  })
+})
+
+test('dream scheduling is idempotent: one task, one dedicated Session, edits keep it', async () => {
   const ws = await workspace()
   const { upsertDream } = await import('../lib/dream.js')
   const created = []
   const edits = []
   const schedule = {
     async view() {
-      return created.length === 0 ? { code: 'schedule_not_found' } : { id: created[0].id, updatedAt: 'v1' }
+      if (created.length === 0) return { code: 'schedule_not_found' }
+      // After the first delivery the Host has turned the reserved destination into a pinned Session.
+      return { id: created[0].id, updatedAt: 'v1', target: { kind: 'session', sessionId: 'session-dream' } }
     },
     async create(request) {
       created.push({ id: 'task-7', request })
@@ -302,16 +315,71 @@ test('dream scheduling is idempotent: create once, then edit the same task', asy
       edits.push(request)
       return { id: 'task-7' }
     },
+    async run() {
+      return { id: 'task-7' }
+    },
   }
-  const first = await upsertDream(schedule, ws, 'session-1', { everyHours: 24, deep: false, title: '梦' }, DOMAINS)
+  const first = await upsertDream(schedule, ws, 'session-1', {
+    everyHours: 24, deep: false, title: '梦', quietMinutes: 30, events: true,
+  })
   assert.deepEqual(first, { taskId: 'task-7', created: true })
-  const second = await upsertDream(schedule, ws, 'session-1', { everyHours: 6, deep: true, title: '梦' }, DOMAINS)
-  assert.deepEqual(second, { taskId: 'task-7', created: false })
+  // `new_once`: the first delivery creates the Session, every later one reuses it. Never a Session per run.
+  assert.deepEqual(created[0].request.target, { kind: 'new_once', create: { cwd: ws } })
+  assert.equal(created[0].request.title, '梦')
+  const second = await upsertDream(schedule, ws, 'session-1', {
+    everyHours: 6, deep: true, title: '梦', quietMinutes: 15, events: true,
+  })
+  assert.deepEqual(second, { taskId: 'task-7', created: false, sessionId: 'session-dream' })
   assert.equal(created.length, 1)
   assert.equal(edits.length, 1)
+  // Editing the schedule must not reserve another Session: the patch carries no destination at all.
+  assert.equal('target' in edits[0].patch, false)
   const stored = JSON.parse(await fs.readFile(path.join(ws, '.dsh-evergreen', 'dream.json'), 'utf8'))
   assert.equal(stored.everyHours, 6)
   assert.equal(stored.deep, true)
+  assert.equal(stored.quietMinutes, 15)
+  assert.equal(stored.sessionId, 'session-dream')
+})
+
+test('a legacy per-run dream task is migrated to one Session exactly once', async () => {
+  const ws = await workspace()
+  const { upsertDream } = await import('../lib/dream.js')
+  await fs.mkdir(path.join(ws, '.dsh-evergreen'), { recursive: true })
+  await fs.writeFile(
+    path.join(ws, '.dsh-evergreen', 'dream.json'),
+    JSON.stringify({ taskId: 'task-5', everyHours: 24, deep: false, title: '梦 · ops' }),
+  )
+  let target = { kind: 'new', create: { cwd: ws } }
+  const edits = []
+  const schedule = {
+    async view() {
+      return { id: 'task-5', updatedAt: 'v1', target }
+    },
+    async edit(request) {
+      edits.push(request)
+      if (request.patch.target !== undefined) target = request.patch.target
+      return { id: 'task-5' }
+    },
+    async create() {
+      throw new Error('must not create a second dream task')
+    },
+    async run() {
+      return { id: 'task-5' }
+    },
+  }
+  const options = { everyHours: 168, deep: false, title: '梦', quietMinutes: 30, events: true }
+  const migrated = await upsertDream(schedule, ws, 'session-1', options)
+  assert.deepEqual(migrated, { taskId: 'task-5', created: false })
+  assert.deepEqual(edits[0].patch.target, { kind: 'new_once', create: { cwd: ws } })
+  assert.equal(edits[0].patch.title, '梦')
+  // An old record without the new fields still loads, and gains the defaults.
+  const loaded = JSON.parse(await fs.readFile(path.join(ws, '.dsh-evergreen', 'dream.json'), 'utf8'))
+  assert.equal(loaded.quietMinutes, 30)
+  assert.equal(loaded.events, true)
+  // The second call sees the dedicated destination already in place and leaves the Session alone.
+  await upsertDream(schedule, ws, 'session-1', options)
+  assert.equal(edits.length, 2)
+  assert.equal('target' in edits[1].patch, false)
 })
 
 test('dream retries an edit after a schedule conflict instead of duplicating', async () => {
@@ -338,12 +406,219 @@ test('dream retries an edit after a schedule conflict instead of duplicating', a
       creates += 1
       return { id: 'new' }
     },
+    async run() {
+      return { id: 'task-9' }
+    },
   }
-  const result = await upsertDream(schedule, ws, 'session-1', { everyHours: 6, deep: false, title: '梦' }, [])
+  const result = await upsertDream(schedule, ws, 'session-1', {
+    everyHours: 6, deep: false, title: '梦', quietMinutes: 30, events: true,
+  })
   assert.deepEqual(result, { taskId: 'task-9', created: false })
   assert.equal(views, 2)
   assert.equal(edits, 2)
   assert.equal(creates, 0)
+})
+
+test('the work list comes from the workspace change record after the mark', async () => {
+  const { dreamDue, formatDreamDue, formatWorkList } = await import('../lib/dream-due.js')
+  const { beginDreamRun, finishDreamRun, readLedger } = await import('../lib/ledger.js')
+  const ws = await workspace()
+  await writeDomains(ws, DOMAINS)
+  const changes = path.join(ws, '.dsh-evergreen', 'changes.jsonl')
+  const record = (seq, patch) => JSON.stringify({
+    seq, at: 1_700_000_000_000 + seq, session: 'session-1', turn: 1, path: 'docs/a.md',
+    added: 1, deleted: 0, ...patch,
+  })
+  const write = async (lines) => await fs.writeFile(changes, `${lines.join('\n')}\n`)
+
+  // Never consolidated: a first run is due, and every recorded change is its work list.
+  await write([record(1, { diff: ['@@ -1,1 +1,2 @@', '+第一行'] }), record(2, { path: 'docs/b.md' })])
+  const first = await dreamDue(ws, { includeFallback: false })
+  assert.deepEqual(first.signals, ['never'])
+  assert.equal(first.changes.length, 2)
+
+  // Starting a run records the mark and counts the dream's own Session out of the work.
+  const begun = await beginDreamRun(ws, 'session-dream')
+  assert.deepEqual(begun.pending.map(change => change.path), ['docs/a.md', 'docs/b.md'])
+  const ledger = await readLedger(ws)
+  assert.equal(ledger.mark, 2)
+  assert.equal(ledger.dreamSession, 'session-dream')
+
+  // The report was written: the pending list clears and the registry mark settles.
+  assert.equal(await finishDreamRun(ws), true)
+  const quiet = await dreamDue(ws, { includeFallback: false })
+  assert.equal(quiet.due, false)
+
+  // New records after the mark are the next work list; the dream's own Session is still not work.
+  await write([
+    record(1, { diff: ['@@ -1,1 +1,2 @@', '+第一行'] }), record(2, { path: 'docs/b.md' }),
+    record(3, { path: 'docs/a.md', added: 5, diff: ['@@ -1,1 +1,2 @@', '+新的一行'] }),
+    record(4, { session: 'session-dream', path: 'docs/a.md' }),
+  ])
+  const second = await dreamDue(ws, { includeFallback: false })
+  assert.deepEqual(second.signals, ['changes'])
+  assert.deepEqual(second.changes.map(change => change.seq), [3])
+  // The work list quotes the recorded comparison, so the run reads these files instead of the whole workspace.
+  await beginDreamRun(ws, 'session-dream')
+  const list = await formatWorkList(ws, second.changes)
+  assert.match(list, /docs\/a\.md（\+5\/-0/)
+  assert.match(list, /\+新的一行/)
+  assert.match(formatDreamDue(second), /该整理/)
+
+  // Age is the only time-based reason, and only when the caller asks for it.
+  const aged = Date.now() + 8 * 86_400_000
+  assert.equal((await dreamDue(ws, { includeFallback: true, now: aged })).signals.includes('fallback'), true)
+  assert.equal((await dreamDue(ws, { includeFallback: false, now: aged })).signals.includes('fallback'), false)
+})
+
+test('a covered path that vanished is an advisory, never a wake', async () => {
+  const { dreamDue, formatDreamDue } = await import('../lib/dream-due.js')
+  const ws = await workspace()
+  await writeDomains(ws, [{ name: '已搬走的领域', paths: ['no-such-file.md'] }])
+  await fs.writeFile(path.join(ws, '.dsh-evergreen', 'dream-ledger.json'), JSON.stringify({
+    version: 1,
+    runAt: Date.now(),
+    mark: 0,
+    pending: [],
+    registryAt: (await fs.stat(path.join(ws, '.dsh-evergreen', 'domains.json'))).mtimeMs,
+  }))
+  // A dream cannot make the file reappear, so this would arm a wake forever.
+  const result = await dreamDue(ws, { includeFallback: false })
+  assert.equal(result.due, false)
+  assert.match(result.advisories.join(''), /no-such-file\.md/)
+  assert.match(formatDreamDue(result), /不用整理/)
+  assert.match(formatDreamDue(result), /no-such-file\.md/)
+})
+
+test('workspace-changes announcements become the durable knowledge change record', async () => {
+  const { installChangeRecorder, readChanges } = await import('../lib/changes.js')
+  const ws = await workspace()
+  await writeDomains(ws, DOMAINS)
+  let listener
+  const summary = {
+    turn: 2,
+    cwd: ws,
+    files: [
+      { path: 'docs/a.md', added: 3, deleted: 1 },
+      { path: 'src/app.ts', added: 9, deleted: 0 },
+    ],
+  }
+  const service = {
+    summary: () => summary,
+    diff: async () => ({ kind: 'text', hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 2, lines: ['-旧', '+新'] }] }),
+  }
+  const ctx = {
+    effect(run) { return run() },
+    on(_name, callback) { listener = callback; return () => {} },
+    get: name => (name === 'workspaceChanges' ? service : undefined),
+  }
+  installChangeRecorder(ctx, {
+    hintEnabled: true,
+    gateEnabled: true,
+    historyEnabled: true,
+    enabledWorkspaces: ['*'],
+    disabledWorkspaces: [],
+  })
+  // DSH stores the summary right after appending the event, so the recorder looks it up a microtask later.
+  listener({ id: 'session-1', header: { cwd: ws } }, { type: 'workspace/changes', seq: 7, data: { turn: 2 } })
+  let records = []
+  for (let attempt = 0; attempt < 100 && records.length === 0; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 5))
+    records = await readChanges(ws)
+  }
+  assert.equal(records.length, 1)
+  assert.equal(records[0].path, 'docs/a.md')
+  assert.equal(records[0].session, 'session-1')
+  assert.equal(records[0].turn, 2)
+  assert.equal(records[0].seq, 1)
+  assert.equal(records[0].added, 3)
+  assert.deepEqual(records[0].diff, ['@@ -1,1 +1,2 @@', '-旧', '+新'])
+  // Non-knowledge files never enter the record.
+  assert.ok(records.every(record => record.path !== 'src/app.ts'))
+})
+
+test('activity pre-empts the heartbeat once, for pending work only', async () => {
+  const { armDreamActivity, clearDreamTimers, wakeDreamForActivity } = await import('../lib/dream.js')
+  const { beginDreamRun, finishDreamRun } = await import('../lib/ledger.js')
+  clearDreamTimers()
+  const ws = await workspace()
+  const runs = []
+  const far = new Date(Date.now() + 86_400_000).toISOString()
+  const schedule = {
+    async view() {
+      return { id: 'task-1', updatedAt: 'v1', scheduledAt: far, target: { kind: 'session', sessionId: 'session-dream' } }
+    },
+    async edit() {
+      return { id: 'task-1' }
+    },
+    async create() {
+      return { id: 'task-1' }
+    },
+    async run(request) {
+      runs.push(String(request.id))
+      return { id: 'task-1' }
+    },
+  }
+  const write = async (patch) => {
+    await fs.mkdir(path.join(ws, '.dsh-evergreen'), { recursive: true })
+    await fs.writeFile(
+      path.join(ws, '.dsh-evergreen', 'dream.json'),
+      JSON.stringify({
+        taskId: 'task-1', everyHours: 168, deep: false, title: '梦', quietMinutes: 1, events: true,
+        sessionId: 'session-dream', ...patch,
+      }),
+    )
+  }
+
+  // Nobody asked for a dream here: the plugin never invents one.
+  assert.equal(await armDreamActivity(schedule, ws), 'off')
+
+  // Pending work and events on → one quiet window; further writes in the same burst join it, not stack on it.
+  await write({})
+  assert.equal(await armDreamActivity(schedule, ws), 'armed')
+  assert.equal(await armDreamActivity(schedule, ws), 'quiet')
+  clearDreamTimers()
+
+  // The dream's own writes must not wake it again.
+  assert.equal(await armDreamActivity(schedule, ws, { actorSessionId: 'session-dream' }), 'off')
+  // Events off keeps the old pure-periodic behaviour.
+  await write({ events: false })
+  assert.equal(await armDreamActivity(schedule, ws), 'off')
+
+  // The gap since the last activity wake is durable, so a restart neither forgets it nor doubles up on it.
+  await write({ lastEventWakeAt: Date.now() })
+  assert.equal(await armDreamActivity(schedule, ws), 'cooldown')
+
+  // An occurrence minutes away will deliver this work itself; pre-empting it buys nothing.
+  await write({})
+  const soon = {
+    ...schedule,
+    async view() {
+      return { id: 'task-1', updatedAt: 'v1', scheduledAt: new Date(Date.now() + 5_000).toISOString() }
+    },
+  }
+  assert.equal(await armDreamActivity(soon, ws), 'soon')
+
+  // The wake re-decides at fire time: a burst that consolidated inside the quiet window costs nothing.
+  await write({})
+  const armed = JSON.parse(await fs.readFile(path.join(ws, '.dsh-evergreen', 'dream.json'), 'utf8'))
+  assert.equal(await wakeDreamForActivity(schedule, ws, armed), 'woke')
+  assert.deepEqual(runs, ['task-1'])
+  const spent = JSON.parse(await fs.readFile(path.join(ws, '.dsh-evergreen', 'dream.json'), 'utf8'))
+  assert.equal(typeof spent.lastEventWakeAt, 'number')
+  assert.equal(spent.taskId, 'task-1')
+
+  // Once a run has begun and recorded its end, an idle workspace stays idle — except that an observed write opens
+  // the quiet window before the change record learns about it (the wake re-decides at fire time).
+  await beginDreamRun(ws, 'session-dream')
+  await finishDreamRun(ws)
+  await write({})
+  assert.equal(await armDreamActivity(schedule, ws), 'idle')
+  clearDreamTimers()
+  assert.equal(await armDreamActivity(schedule, ws, { optimistic: true }), 'armed')
+  clearDreamTimers()
+  assert.equal(await wakeDreamForActivity(schedule, ws, armed), 'idle')
+  assert.deepEqual(runs, ['task-1'])
 })
 
 test('team claims name the other owner and ignore own tasks', async () => {
@@ -367,15 +642,15 @@ test('merging areas unions paths, merges history, and archives the sources', asy
   const { openDomain, mergeDomains } = await import('../lib/lifecycle.js')
   const { appendHistory } = await import('../lib/history.js')
   await openDomain(ws, '文档', ['docs'])
-  await openDomain(ws, '主机', ['HOSTS.md'])
+  await openDomain(ws, '手册', ['RUNBOOK.md'])
   await openDomain(ws, '备忘', ['notes'])
   await appendHistory(ws, '文档', 'docs/a.md', 'write')
-  await appendHistory(ws, '主机', 'HOSTS.md', 'edit')
+  await appendHistory(ws, '手册', 'RUNBOOK.md', 'edit')
 
-  const result = await mergeDomains(ws, '备忘', ['文档', '主机'])
+  const result = await mergeDomains(ws, '备忘', ['文档', '手册'])
   assert.equal(result.ok, true)
-  assert.deepEqual(result.merged.sort(), ['主机', '文档'].sort())
-  assert.deepEqual(result.record.paths.sort(), ['HOSTS.md', 'docs', 'notes'].sort())
+  assert.deepEqual(result.merged.sort(), ['手册', '文档'].sort())
+  assert.deepEqual(result.record.paths.sort(), ['RUNBOOK.md', 'docs', 'notes'].sort())
   assert.equal(result.archivedHistory.length, 2)
 
   const domains = await readDomains(ws)
@@ -384,9 +659,9 @@ test('merging areas unions paths, merges history, and archives the sources', asy
 
   const history = await fs.readFile(path.join(ws, '.dsh-evergreen', 'history', '备忘.md'), 'utf8')
   assert.match(history, /合并自 文档/)
-  assert.match(history, /合并自 主机/)
+  assert.match(history, /合并自 手册/)
   assert.match(history, /docs\/a\.md/)
-  assert.match(history, /HOSTS\.md/)
+  assert.match(history, /RUNBOOK\.md/)
 
   const archive = await fs.readdir(path.join(ws, '.dsh-evergreen', 'history', 'archive'))
   assert.equal(archive.length, 2)
@@ -417,23 +692,23 @@ test('splitting an area partitions old paths, archives history, and keeps docs',
   const ws = await workspace()
   const { openDomain, splitDomain } = await import('../lib/lifecycle.js')
   const { appendHistory } = await import('../lib/history.js')
-  await openDomain(ws, '推理栈', ['HOSTS.md', 'docs/a.md'])
-  await appendHistory(ws, '推理栈', 'HOSTS.md', 'write')
+  await openDomain(ws, '模型服务', ['RUNBOOK.md', 'docs/a.md'])
+  await appendHistory(ws, '模型服务', 'RUNBOOK.md', 'write')
   await fs.writeFile(path.join(ws, 'HARDWARE.md'), '# hw\n')
 
-  const result = await splitDomain(ws, '推理栈', [
-    { name: '推理栈', paths: ['HOSTS.md'] },
+  const result = await splitDomain(ws, '模型服务', [
+    { name: '模型服务', paths: ['RUNBOOK.md'] },
     { name: '硬件约束', paths: ['HARDWARE.md', 'docs/a.md'] },
   ])
   assert.equal(result.ok, true)
   assert.equal(result.parts.length, 2)
   const domains = await readDomains(ws)
-  assert.deepEqual(domains.map(domain => domain.name).sort(), ['硬件约束', '推理栈'].sort())
+  assert.deepEqual(domains.map(domain => domain.name).sort(), ['硬件约束', '模型服务'].sort())
 
   const archive = await fs.readdir(path.join(ws, '.dsh-evergreen', 'history', 'archive'))
   assert.ok(archive.some(file => file.includes('split')))
   const history = await fs.readFile(path.join(ws, '.dsh-evergreen', 'history', '硬件约束.md'), 'utf8')
-  assert.match(history, /从「推理栈」拆出/)
+  assert.match(history, /从「模型服务」拆出/)
   assert.equal(await fs.readFile(path.join(ws, 'docs', 'a.md'), 'utf8'), '# a\n')
   const overlayText = await fs.readFile(path.join(ws, 'AGENTS.local.md'), 'utf8')
   assert.match(overlayText, /硬件约束/)
@@ -442,25 +717,25 @@ test('splitting an area partitions old paths, archives history, and keeps docs',
 test('split refuses to drop old paths, reuse a taken name, or add a far path', async () => {
   const ws = await workspace()
   const { openDomain, splitDomain } = await import('../lib/lifecycle.js')
-  await openDomain(ws, '推理栈', ['HOSTS.md', 'docs/a.md'])
+  await openDomain(ws, '模型服务', ['RUNBOOK.md', 'docs/a.md'])
   await openDomain(ws, '别的领域', ['docs/b.md'])
 
-  const dropped = await splitDomain(ws, '推理栈', [
-    { name: '推理栈', paths: ['HOSTS.md'] },
+  const dropped = await splitDomain(ws, '模型服务', [
+    { name: '模型服务', paths: ['RUNBOOK.md'] },
     { name: '硬件约束', paths: ['docs/b.md'] },
   ])
   assert.equal(dropped.ok, false)
   assert.match(dropped.error, /旧路径 docs\/a\.md 没有分到任何部分/)
 
-  const duplicate = await splitDomain(ws, '推理栈', [
-    { name: '推理栈', paths: ['HOSTS.md', 'docs/a.md'] },
+  const duplicate = await splitDomain(ws, '模型服务', [
+    { name: '模型服务', paths: ['RUNBOOK.md', 'docs/a.md'] },
     { name: '重复', paths: ['docs/a.md'] },
   ])
   assert.equal(duplicate.ok, false)
   assert.match(duplicate.error, /同时分给/)
 
-  const ok = await splitDomain(ws, '推理栈', [
-    { name: '推理栈', paths: ['HOSTS.md'] },
+  const ok = await splitDomain(ws, '模型服务', [
+    { name: '模型服务', paths: ['RUNBOOK.md'] },
     { name: '硬件约束', paths: ['docs/a.md'] },
   ])
   assert.equal(ok.ok, true)
@@ -514,7 +789,7 @@ test('index generation writes an injected AGENTS.local.md overlay', async () => 
   const text = await fs.readFile(path.join(ws, 'AGENTS.local.md'), 'utf8')
   assert.match(text, /generated by dsh-evergreen/)
   assert.match(text, /\.dsh-evergreen\/domains\.json/)
-  assert.match(text, /「托管主机」HOSTS\.md（1 篇）/)
+  assert.match(text, /「部署手册」RUNBOOK\.md（1 篇）/)
   assert.match(text, /「文档」docs（2 篇）/)
 })
 
@@ -566,19 +841,47 @@ test('a proposal targeting AGENTS.local.md is never applied by the plugin', asyn
 
 test('history filenames stay readable and safe for odd names', async () => {
   const { historyLabel } = await import('../lib/label.js')
-  assert.equal(historyLabel('NAS 与访问通道'), 'NAS 与访问通道')
+  assert.equal(historyLabel('存储与访问'), '存储与访问')
   assert.match(historyLabel('a/b:c'), /^a-b-c-[0-9a-f]{6}$/)
 })
 
-test('workspace allowlist: empty and * mean all, otherwise exact paths', () => {
-  assert.equal(workspaceEnabled('/home/me/ops', []), true)
-  assert.equal(workspaceEnabled('/home/me/ops', ['*']), true)
-  assert.equal(workspaceEnabled('/home/me/ops', ['/home/me/ops']), true)
-  assert.equal(workspaceEnabled('/home/me/ops', ['/home/me/ops2']), false)
-  // path spelling is resolved, so a trailing slash or a relative segment still matches.
-  assert.equal(workspaceEnabled('/home/me/ops/', ['/home/me/./ops']), true)
-  // `~` expands to the current user's home directory in the config list.
-  assert.equal(workspaceEnabled(path.join(os.homedir(), 'ops'), ['~/ops']), true)
+test('workspace activation: explicit enabled/disabled lists, legacy migration, and defaults', () => {
+  assert.equal(workspaceEnabled('/home/me/ops', { enabled: ['*'], disabled: [] }), true)
+  assert.equal(workspaceEnabled('/home/me/ops', { enabled: [], disabled: [] }), false)
+  assert.equal(workspaceEnabled('/home/me/ops', { enabled: ['/home/me/ops'], disabled: [] }), true)
+  assert.equal(workspaceEnabled('/home/me/ops', { enabled: ['/home/me/ops2'], disabled: [] }), false)
+  // Explicit disable wins over enable, including the wildcard.
+  assert.equal(workspaceEnabled('/home/me/ops', {
+    enabled: ['/home/me/ops'],
+    disabled: ['/home/me/ops'],
+  }), false)
+  assert.equal(workspaceEnabled('/home/me/ops', {
+    enabled: ['*'],
+    disabled: ['/home/me/ops'],
+  }), false)
+  // Path spelling is resolved, so a trailing slash or a relative segment still matches.
+  assert.equal(workspaceEnabled('/home/me/ops/', {
+    enabled: ['/home/me/./ops'],
+    disabled: [],
+  }), true)
+  // `~` expands to the current user's home directory in either list.
+  assert.equal(workspaceEnabled(path.join(os.homedir(), 'ops'), {
+    enabled: ['~/ops'],
+    disabled: [],
+  }), true)
+
+  // The deprecated key keeps its old meaning; the new key is authoritative when both exist.
+  assert.deepEqual(resolveWorkspaceActivation({}), { enabled: ['*'], disabled: [] })
+  assert.deepEqual(resolveWorkspaceActivation({ workspaces: [] }), { enabled: ['*'], disabled: [] })
+  assert.deepEqual(resolveWorkspaceActivation({ workspaces: ['~/ops'] }), { enabled: ['~/ops'], disabled: [] })
+  assert.deepEqual(
+    resolveWorkspaceActivation({ workspaces: ['~/ops'], enabledWorkspaces: [] }),
+    { enabled: [], disabled: [] },
+  )
+  assert.deepEqual(
+    resolveWorkspaceActivation({ enabledWorkspaces: ['*'], disabledWorkspaces: ['~/scratch'] }),
+    { enabled: ['*'], disabled: ['~/scratch'] },
+  )
 })
 
 test('activation resolves the workspace from the agent session cwd', () => {
