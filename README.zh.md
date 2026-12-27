@@ -52,18 +52,24 @@ dsh --profile web --dump-config | grep dsh-evergreen   # 应看到一行 `- id: 
 dsh --profile web plugin why dsh-evergreen             # 看它是被哪一层装进来的
 ```
 
+装上不等于开始记：一个工作区要先接入，它才会开始做事——接入就是在那个工作区里说一句
+（见[接入与停用](#接入与停用)）。没接入的地方，它只有两个工具，不落任何盘。
+
 卸载：`dsh plugin --profile web remove dsh-evergreen`，然后删除
 `<工作区>/.dsh-evergreen/` 与生成的 `<工作区>/AGENTS.local.md`。别处不留状态。
 
 ## 快速开始
 
-领域工具是给模型调的，人只需要说人话：
+一个工作区要先**接入**，它才会开始记东西——接入就是跟模型说一句话。领域工具是给模型调的，人只需要说人话：
 
 ```text
+给这个项目开一份项目记忆。
 把 RUNBOOK.md 这块部署流程开成一个领域，叫「部署手册」。
 模型相关的记到「模型服务」领域里，单独一份文档。
 领域知识有改动时就自己整理一次，浅整理就行。
 ```
+
+第一句是全新的工作区唯一需要先说的话，见[接入与停用](#接入与停用)。
 
 新工作区的 domain docs 放 `.dsh-evergreen/docs/`；已有文档可以留在原路径。名字是领域的唯一句柄：
 模型判断"这块是不是已经有地方放了"读的就是它，所以用能说明这块知识的词。
@@ -210,6 +216,8 @@ Team 任务的写权（writeScopes）是建议性的。dsh-evergreen 读取它�
 
 | 工具 | 用途 |
 |---|---|
+| `evergreen_status` | **常驻** — 本工作区是未接入 / 已接入 / 已停用，以及下一步该说什么 |
+| `evergreen_activate` | **常驻** — 接入或停用本工作区（`enabled`，可选 `note`） |
 | `evergreen_open_domain` | 开/命名一个区域（同名扩路径，全覆盖复用） |
 | `evergreen_domains` | 列出区域与路径 |
 | `evergreen_index` | 重建 `AGENTS.local.md` |
@@ -224,7 +232,8 @@ Team 任务的写权（writeScopes）是建议性的。dsh-evergreen 读取它�
 | `evergreen_dream` | 一个工作区一条任务 + 一条专用会话：每周兜底 + 活动触发 |
 | `evergreen_dream_check` | 只读：现在该不该整理，以及为什么 |
 
-`evergreen_dream` 与 `evergreen_teams` 只在对应服务存在时注册。
+除上面两个常驻工具之外，其余工具**只在已接入的工作区注册**，未接入的一个 token 都不占。
+`evergreen_dream` 与 `evergreen_teams` 还额外要求对应服务存在。
 
 **所有对模型可见的文案目前都是中文**：工具描述、拒绝理由、提示行、历史表头、梦报告，以及生成清单里的领域行。
 
@@ -234,9 +243,11 @@ Team 任务的写权（writeScopes）是建议性的。dsh-evergreen 读取它�
 <工作区>/
 ├── AGENTS.local.md        # 生成的领域清单，由 DSH 注入（不要手改）
 └── .dsh-evergreen/
+    ├── activation.json    # 本工作区的接入记录（见「接入与停用」）
     ├── docs/              # domain docs
     ├── domains.json       # 注册表：名字 / 路径（只能走工具）
     ├── dream.json         # 本工作区唯一一条梦任务
+    ├── AGENTS.local.md.disabled  # 停用期间收起来的生成清单
     ├── dreams.md          # 最近一次梦报告（每次覆盖）
     ├── changes.jsonl      # 每轮改动的知识文件（来自 DSH workspace-changes）
     ├── dream-ledger.json  # 梦在这份变更记录里的游标
@@ -254,9 +265,6 @@ Team 任务的写权（writeScopes）是建议性的。dsh-evergreen 读取它�
 | `hintEnabled` | `true` | 每步之前一行新鲜度提示 | 会话可能拿旧内容继续干活 |
 | `gateEnabled` | `true` | 未覆盖的写入转提案 | 任何位置都能直接写，无人审阅 |
 | `historyEnabled` | `true` | 领域内写入成功后追加一行历史 | 没有时间线；`evergreen_history` 仍可用 |
-| `enabledWorkspaces` | 省略 = 全部 | 显式启用的工作区（绝对路径）；`["*"]` 全部，`[]` 一个都不启用 | 列表外的工作区看不到工具、提示、拦截与历史 |
-| `disabledWorkspaces` | `[]` | 显式禁用的工作区；优先于启用列表；`["*"]` 全部禁用 | — |
-| `workspaces` | 已弃用 | 旧键：留空或 `["*"]` 表示全部，否则只启用列出的工作区 | 请改用 `enabledWorkspaces` |
 
 ```yaml
 - id: dsh-evergreen
@@ -264,34 +272,50 @@ Team 任务的写权（writeScopes）是建议性的。dsh-evergreen 读取它�
     hintEnabled: true
     gateEnabled: true
     historyEnabled: true
-    enabledWorkspaces:
-      - /home/me/ops
-    disabledWorkspaces:
-      - /home/me/scratch
 ```
 
-### 按工作区启用
+这三个键就是全部配置。**在哪些工作区生效不在其中**——它住在工作区里，见下面。
 
-DSH 的插件是**按 profile 挂载**的，不是按工作区。`enabledWorkspaces` 与
-`disabledWorkspaces` 把生效范围写成显式配置，于是一个 profile 可以同时跑多个工作区：
-有的开着插件，有的完全看不到它。
+### 接入与停用
 
-- `enabledWorkspaces: ["*"]` 表示全部工作区，`enabledWorkspaces: []` 表示一个都不启用；
-  省略这个键时保留历史行为，即全部工作区都启用；
-- `disabledWorkspaces` 从启用列表里扣掉，所以同一个工作区两边都写就是禁用；
-  `disabledWorkspaces: ["*"]` 等于全局关掉，不用清空启用列表；
-- 已弃用的 `workspaces` 键继续兼容旧 profile：留空或 `["*"]` 表示全部，非空就是启用列表；
-  两个键同时写时以 `enabledWorkspaces` 为准。新配置请用这两个显式键；
-- 条目按 `path.resolve` 后比较，填工作区目录本身（侧栏里显示的那个路径）；`~/xxx` 会展开成家目录；
-- 列表之外，工具**根本不会注册进提示词**（不占 schema / token），新鲜度提示、写入拦截、
-  历史钩子也直接放行；
-- 停用不会删任何东西：`.dsh-evergreen/` 和生成的 `AGENTS.local.md` 都还在，把路径加回去就恢复
-  原状态；停用期间想清掉自动注入的清单，手工删 `AGENTS.local.md`；
-- 已经排好的梦任务在被停用的工作区里仍会触发；不想让它跑就删掉那条 schedule 任务，或把工作区加回去。
+生效范围属于仓库，不属于 profile：`.dsh-evergreen/activation.json`。
+
+```json
+{ "enabled": true, "at": "2026-12-26T10:40:00+08:00", "note": "可选，给人看的理由" }
+```
+
+| 磁盘上的状态 | 插件在这里做什么 |
+|---|---|
+| 没有 `.dsh-evergreen/`，或其中没有 `activation.json` | 未接入：只有 `evergreen_status` / `evergreen_activate`，没有任何钩子，不落盘 |
+| `enabled: true` | 全部生效：领域、提案、提示、历史、变更记录、梦 |
+| `enabled: false` | 与未接入相同，但所有文件原样保留，`note` 会由 `evergreen_status` 回显 |
+
+- 接入和停用都是**说一句，不是配一行**：`把这个项目开一份项目记忆` / `这个项目别再记了`。
+  在什么都没注册的工作区里还能听见这句话，靠的就是那两个常驻工具。
+- `enabled: false` 会把插件自己的产物收回：生成的 `AGENTS.local.md` 移到
+  `.dsh-evergreen/AGENTS.local.md.disabled`，本工作区的梦任务转为暂停；重新接入时两者都放回。
+  除此之外什么都不删。
+- 有 `domains.json` 却没有 `activation.json`（只提交了 `docs/`，或整个文件夹是拷过来的）算未接入，
+  但 `evergreen_status` 会说明"检测到已有 N 个领域"并问你要不要接入——不会被当成空仓库。
+- 只读工作区不能接入：标记写不进去，知识同样写不进去。工具会把这句话讲清楚，而不是写到别处去。
+- 这份意图要共享给协作者就随仓库提交；只是你在这台机器上的偏好，就把 `activation.json` 单独加进 `.gitignore`。
+- "这台机器上全都别开"不是插件设置：在插件页把组合包关掉就行。
+- **升级不会让一个正在用的工作区变哑。** 导入是惰性、按工作区的，而且要看"真的在用"的证据：
+  第一次访问时，旧策略判定生效**且**这里有插件生成的 `AGENTS.local.md`、`dream.json`、
+  `changes.jsonl` 或收起来的清单中的任意一样，就补写
+  `{ "enabled": true, "note": "从旧版配置自动迁移（这里本来就在生效）" }`，之后一切照旧。
+  只有提交过来的知识（`domains.json` + `docs/`）**不算**证据——那是在共享一个项目，所以它保持未接入，
+  而 `evergreen_status` 会说明"这里已经有 N 个领域"，不会报成空工作区。从没有过文件、或旧策略排除的：
+  不写标记，保持惰性。
+- `enabledWorkspaces`、`disabledWorkspaces` 与已弃用的 `workspaces` 作为"只读一次的弃用键"留在 schema 里
+  （老 profile 不会因此报配置错），但不再决定范围，后续 minor 摘掉。
+
+设计记录与验收清单：[docs/SCOPE.md](docs/SCOPE.md)。
 
 ## 边界
 
 - **协作层，不是安全边界。** `bash` 和手工编辑绕过检查，任何会话都能开区域。
+- **只在已接入的工作区内。** 没接入的地方不记、不拦、不落盘；只读工作区无法接入。
 - **只在工作区内。** 工作区外的路径不受管。
 - **文档即事实源。** 知识在领域文档里，session 日志是审计线索；新事实替换旧事实，历史保留时间。
 - **梦依赖能创建会话的宿主**，预算只是提示级；但"该不该跑"的判定是本地文件代码，没事时只有每周一次的兜底核对（见[梦](#梦)）。
@@ -305,11 +329,11 @@ DSH 的插件是**按 profile 挂载**的，不是按工作区。`enabledWorkspa
 ```bash
 pnpm install
 pnpm build
-node --test test/          # 37 项 smoke
+node --test test/          # 44 项 smoke
 dsh --profile verify --dump-config | grep dsh-evergreen
 ```
 
-文档地图：[docs/DOMAINS.md](docs/DOMAINS.md) 领域策略。
+文档地图：[docs/DOMAINS.md](docs/DOMAINS.md) 领域策略，[docs/SCOPE.md](docs/SCOPE.md) 接入与生效范围。
 
 ## 许可
 

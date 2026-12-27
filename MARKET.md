@@ -29,13 +29,16 @@ The more of these you tick, the more it pays off:
 **It is probably not for you if:**
 
 - You want to ask "what did I discuss with the AI before?" → that is session search. Evergreen cares about the facts you put in files, not chat history.
-- You want memory shared across folders → Evergreen works inside the one workspace you open.
+- You want memory shared across folders → Evergreen works inside one workspace at a time — the ones you turn it on for — and never across them.
 - You need access control (who may change which file) → registering is a collaboration agreement, not a permission.
-- You want the AI to write anywhere without checking → the write gate is friction for you; switch it off (see switches below), or skip this one.
+- You want the AI to write anywhere without checking → once a workspace is activated the write gate is friction for you (an unactivated repo it never touches); the gate has its own switch below.
 
 ---
 
 ## What you will see after installing
+
+All of this happens only in workspaces you have **activated**. Everywhere else it has no tools, blocks
+nothing, and writes no files. Activation is one sentence — see below.
 
 > Note: everything the AI is told by this plugin — the one-line change notice, the review
 > proposals, the tidy-up report — is currently **in Chinese**. Below are the real strings.
@@ -115,16 +118,22 @@ wander far but is not force-terminated either.
 
 You never need to remember a tool name:
 
-> 1. `Register RUNBOOK.md as an area called "Runbooks" — write this kind of thing there.`
-> 2. `Keep the model notes in an area called "Model service", as its own document.`
-> 3. `Tidy this workspace whenever knowledge changes — a light run is fine.`
+> 1. `Start project memory in this workspace.` ← in a brand-new folder, this is the first sentence
+> 2. `Register RUNBOOK.md as an area called "Runbooks" — write this kind of thing there.`
+> 3. `Keep the model notes in an area called "Model service", as its own document.`
+> 4. `Tidy this workspace whenever knowledge changes — a light run is fine.`
 
 Name areas however you like (any language). That name is what the AI matches on later when it
 decides "does this already have a home?", so "storage access" beats "misc" by a wide margin.
 
-**If you write code**: by default it will turn writes to **locations you never registered** —
-including source files — into proposals. Two ways out: register `src/` as an area too, or set
-`gateEnabled: false` below.
+**In a repository you never activated, it does nothing**: no tools, no blocked writes, no files. So
+"is it on here?" is not a setting to configure — it is something you say once, in the folder where
+you actually want it. From then on every session in that workspace starts from the same current state.
+
+**If you write code**: after activation it turns writes to **locations you never registered** —
+including source files — into proposals; that friction is the thing you opted into. Two ways out:
+register `src/` as an area too, or set `gateEnabled: false` below. **To stop it in one repository
+only**, say `don't keep project memory in this one` — no file is touched, and one sentence brings it back.
 
 ---
 
@@ -153,9 +162,17 @@ overwrite it — it tells you about the conflict instead.
 **I edited a file — does it notice?** A running session catches up the next time it touches
 those files; a new session always gets the latest.
 
-**How do I turn something off?** All three behaviours have their own switch (below). **How do I
-stop using it?** Remove the bundle, then delete `.dsh-evergreen/` and `AGENTS.local.md` from the
-workspace. Nothing is stored anywhere else.
+**How do I turn something off?** All three behaviours have their own switch (below). **How do I stop
+it in just one repository?** Say so there: `don't keep project memory in this one`. It records the
+disable and your reason, takes back the generated list file, pauses the tidy-up task, and leaves every
+knowledge document alone — one sentence restores all of it. That decision lives in
+`.dsh-evergreen/activation.json`; `cat` it, no configuration file involved. **How do I stop using it
+altogether?** Switch the bundle off on the Plugins page (or remove it), then delete `.dsh-evergreen/`
+and `AGENTS.local.md` from the workspace. Nothing is stored anywhere else.
+
+**Should that switch be committed?** Recommended: it is the intent "this repository keeps shared
+memory", and it carries on for whoever clones it. If it is only your own preference on this machine,
+add `.dsh-evergreen/activation.json` to `.gitignore` — your knowledge documents are not affected.
 
 **What language does it speak to the model?** The messages it gives the AI — the change notice,
 proposals, reports — are currently Chinese.
@@ -170,6 +187,7 @@ All plain text. Read it, edit it, delete it:
 your workspace/
 ├── AGENTS.local.md        # generated area list (please don't hand-edit)
 └── .dsh-evergreen/
+    ├── activation.json    # whether this folder is activated (and why it was stopped)
     ├── docs/              # your knowledge docs (here, or keep your own paths)
     ├── history/           # one timeline per area, append-only
     ├── proposals/         # writes waiting for your approval
@@ -185,6 +203,10 @@ your workspace/
     gateEnabled: true      # unregistered location → proposal (set false to write freely)
     historyEnabled: true   # keep the timeline
 ```
+
+**Which folders it acts in is not configured here.** That lives in the workspace's own
+`activation.json` and travels with the repository. Want it off on this whole machine? Switch the
+bundle off on the Plugins page.
 
 ---
 

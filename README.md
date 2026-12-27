@@ -61,19 +61,28 @@ dsh --profile web --dump-config | grep dsh-evergreen   # expect an `- id: dsh-ev
 dsh --profile web plugin why dsh-evergreen             # which layer installed it
 ```
 
+Installing it starts nothing recording: a workspace acts only after it is activated there, in one
+sentence ([Activation](#activation-one-workspace-at-a-time)). Everywhere else the plugin holds two
+tools and writes no files.
+
 To remove it: `dsh plugin --profile web remove dsh-evergreen`, then delete
 `<workspace>/.dsh-evergreen/` and the generated `<workspace>/AGENTS.local.md`. Nothing is
 stored anywhere else.
 
 ## Quick start
 
-Area tools are for the model to call; a person asks in ordinary language:
+Nothing is recorded in a workspace until you open that workspace for it — in one sentence, to the
+model. Area tools are for the model to call; a person asks in ordinary language:
 
 ```text
+Start project memory in this workspace.
 Register RUNBOOK.md as an area called "Runbooks".
 Keep model notes in an area called "Model service", as its own document.
 Tidy this workspace whenever knowledge changes — a light run.
 ```
+
+The first sentence is all a brand-new workspace needs before it does anything else; see
+[Activation](#activation-one-workspace-at-a-time).
 
 New workspaces keep domain docs under `.dsh-evergreen/docs/`; existing documents may stay where
 they are. The name is the handle — it is what a model matches on when deciding whether an area
@@ -259,6 +268,8 @@ dependencies, and assignment stay in `@deepseek-ai/dsh-agent-team`.
 
 | Tool | Purpose |
 |---|---|
+| `evergreen_status` | **resident** — is this workspace activated, active, or disabled, and what to say next |
+| `evergreen_activate` | **resident** — activate or disable this workspace (`enabled`, optional `note`) |
 | `evergreen_open_domain` | open/name an area (same name extends, full coverage reuses) |
 | `evergreen_domains` | list areas and their paths |
 | `evergreen_index` | rebuild `AGENTS.local.md` |
@@ -273,7 +284,9 @@ dependencies, and assignment stay in `@deepseek-ai/dsh-agent-team`.
 | `evergreen_dream` | one task + one dedicated Session per workspace: weekly fallback, activity trigger |
 | `evergreen_dream_check` | read-only: should the dream run now, and why / why not |
 
-`evergreen_dream` and `evergreen_teams` mount only when their services exist.
+Every row except the two resident tools is registered **only in an activated workspace**, so an
+unactivated one pays nothing for it. `evergreen_dream` and `evergreen_teams` additionally mount only
+when their services exist.
 
 All model-facing text — tool descriptions, denial reasons, hints, history headers, dream reports,
 and the area rows of the generated overlay — is currently **Chinese**.
@@ -284,9 +297,11 @@ and the area rows of the generated overlay — is currently **Chinese**.
 <workspace>/
 ├── AGENTS.local.md        # generated area list, injected by DSH (do not edit)
 └── .dsh-evergreen/
+    ├── activation.json    # this workspace's opt-in record (see Activation)
     ├── docs/              # domain docs
     ├── domains.json       # registry: name / paths (tools only)
     ├── dream.json         # the one dream task for this workspace
+    ├── AGENTS.local.md.disabled  # the generated overlay, parked here while deactivated
     ├── dreams.md          # latest dream report (overwritten each run)
     ├── changes.jsonl      # knowledge files each turn changed (from DSH workspace-changes)
     ├── dream-ledger.json  # the dream's cursor into that record
@@ -305,9 +320,6 @@ the workspace.
 | `hintEnabled` | `true` | one-line freshness hint before a step | sessions may work from a stale read |
 | `gateEnabled` | `true` | uncovered writes become proposals | writes land anywhere, unreviewed |
 | `historyEnabled` | `true` | append a history line after a covered write | no timeline; `evergreen_history` still works |
-| `enabledWorkspaces` | unset = all | explicit list of workspace directories to act in; `["*"]` means all, `[]` means none | a workspace outside the list sees no tools, hints, gate, or history |
-| `disabledWorkspaces` | `[]` | explicit workspaces to exclude; wins over the enabled list; `["*"]` disables all | — |
-| `workspaces` | deprecated | legacy alias: empty or `["*"]` meant all, otherwise only the listed workspaces | use `enabledWorkspaces` instead |
 
 ```yaml
 - id: dsh-evergreen
@@ -315,39 +327,58 @@ the workspace.
     hintEnabled: true
     gateEnabled: true
     historyEnabled: true
-    enabledWorkspaces:
-      - /home/me/ops
-    disabledWorkspaces:
-      - /home/me/scratch
 ```
 
-### Per-workspace activation
+These three keys are the only configuration. **Which workspaces the plugin acts in is not one of
+them**: that lives in the workspace, see below.
 
-DSH mounts a plugin once per **profile**, not per workspace. `enabledWorkspaces` and
-`disabledWorkspaces` make the scope explicit, so one profile can run several workspaces with the
-plugin on in some and completely absent in the others:
+### Activation: one workspace at a time
 
-- `enabledWorkspaces: ["*"]` enables every workspace; `enabledWorkspaces: []` enables none. When
-  the key is omitted, the historical behaviour is kept: every workspace is enabled;
-- `disabledWorkspaces` is subtracted after the enabled list, so a workspace listed in both is off,
-  and `disabledWorkspaces: ["*"]` turns the plugin off everywhere without removing the list;
-- the deprecated `workspaces` key still works for existing profiles: empty or `["*"]` meant every
-  workspace, and a non-empty list was an allowlist. If both keys are present, `enabledWorkspaces`
-  wins. New configurations should use the two explicit keys;
-- entries are compared after `path.resolve`, so use the workspace directory itself (the same
-  path DSH shows in the sidebar); a leading `~/` expands to the host user's home;
-- outside the list the tools are not registered into the prompt at all (no schema or
-  token cost), and the freshness hint, write gate, and history hooks return immediately;
-- disabling a workspace deletes nothing: `.dsh-evergreen/` and the generated `AGENTS.local.md`
-  stay on disk, and adding the path back restores the previous state. Remove `AGENTS.local.md`
-  by hand if the generated overlay should disappear while disabled;
-- a dream task already scheduled inside a disabled workspace keeps firing; delete that schedule
-  task (or re-enable the workspace) if it should stop.
+The scope belongs to the repository, not to the profile: `.dsh-evergreen/activation.json`.
+
+```json
+{ "enabled": true, "at": "2026-12-26T10:40:00+08:00", "note": "optional, human-readable" }
+```
+
+| On disk | What the plugin does there |
+|---|---|
+| no `.dsh-evergreen/`, or no `activation.json` | not activated: only `evergreen_status` / `evergreen_activate` exist; no hooks, nothing written |
+| `enabled: true` | everything works: areas, proposals, hints, history, change record, dream |
+| `enabled: false` | like unactivated, but every file is kept and `note` is shown by `evergreen_status` |
+
+- Activation and disabling are **said, not typed**: `把这个项目开一份项目记忆` / `这个项目别再记了`.
+  The two resident tools are what makes that possible in a workspace where nothing else is registered.
+- `enabled: false` retracts the plugin's own output: the generated `AGENTS.local.md` moves to
+  `.dsh-evergreen/AGENTS.local.md.disabled` and the workspace's dream schedule is paused. Both are
+  restored on activation. Nothing else is deleted, ever.
+- `.dsh-evergreen/` with areas but no `activation.json` (only `docs/` was committed, or the folder
+  was copied in) counts as unactivated, and `evergreen_status` says it found N areas and offers to
+  activate — it is never silently treated as empty.
+- A read-only workspace cannot be activated: the marker cannot be written, and neither could any
+  knowledge. The tool says so instead of writing anywhere else.
+- Commit `activation.json` with the repository if the intent is shared; add it to `.gitignore` if
+  it is only your preference on this machine.
+- "Never on this machine" is not a plugin setting: switch the bundle off on the Plugins page.
+- **Upgrading never silences a workspace you were already using.** The import is lazy, per workspace,
+  and it asks for evidence of real use: on first access a workspace the old policy enabled **and**
+  holding a generated `AGENTS.local.md`, a `dream.json`, a `changes.jsonl`, or a parked overlay is
+  written `{ "enabled": true, "note": "从旧版配置自动迁移（这里本来就在生效）" }` and carries on
+  unchanged. Committed knowledge alone (`domains.json` + `docs/`) is deliberately not evidence — that
+  is a project being shared, so it stays unactivated and `evergreen_status` says it found N areas
+  there rather than reporting an empty workspace. Never written, or excluded by the old policy: no
+  marker, stays inert.
+- `enabledWorkspaces`, `disabledWorkspaces`, and the deprecated `workspaces` stay in the schema as
+  read-once-and-deprecated (so existing profiles still load), and no longer decide the scope; they
+  leave the schema in a later minor.
+
+Design record and acceptance checklist: [docs/SCOPE.md](docs/SCOPE.md).
 
 ## Limits
 
 - **Cooperation layer, not a security boundary.** `bash` and hand edits bypass the check, and any
   session may open an area.
+- **Activated workspaces only.** Nothing is recorded, gated, or written in a workspace that was not
+  activated there; a read-only workspace cannot be activated.
 - **Workspace only.** Paths outside it are not governed.
 - **The document is the source of truth.** Knowledge lives in area documents; the session log is
   the audit trail. New facts replace old ones; history keeps timestamps.
@@ -365,11 +396,12 @@ plugin on in some and completely absent in the others:
 ```bash
 pnpm install
 pnpm build
-node --test test/          # 37 smoke tests
+node --test test/          # 44 smoke tests
 dsh --profile verify --dump-config | grep dsh-evergreen
 ```
 
-Docs map: [docs/DOMAINS.md](docs/DOMAINS.md) area policy (Chinese).
+Docs map: [docs/DOMAINS.md](docs/DOMAINS.md) area policy,
+[docs/SCOPE.md](docs/SCOPE.md) activation and scope (Chinese).
 
 ## License
 

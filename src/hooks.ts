@@ -15,8 +15,8 @@ import { teamClaims } from './teams.js'
 import type { EvergreenConfig } from './types.js'
 
 /** Tool hooks carry an exec; resolve its workspace and apply the activation policy. */
-function workspaceEnabledOf(exec: any, config: EvergreenConfig): boolean {
-  return isWorkspaceEnabled(workspaceOf(exec), config)
+function workspaceEnabledOf(exec: any): boolean {
+  return isWorkspaceEnabled(workspaceOf(exec))
 }
 
 function filePathOf(exec: any): string | undefined {
@@ -27,7 +27,7 @@ function filePathOf(exec: any): string | undefined {
 export function installHooks(ctx: Context, config: EvergreenConfig): void {
   // 1) Track reads so the freshness hint knows what this session actually loaded.
   ctx.effect(() => ctx.on('tools/post-execute', async (exec, result, next) => {
-    if (!workspaceEnabledOf(exec, config)) return next()
+    if (!workspaceEnabledOf(exec)) return next()
     const decision = await next()
     if (result.isError) return decision
     const session = exec.agent?.session
@@ -67,7 +67,7 @@ export function installHooks(ctx: Context, config: EvergreenConfig): void {
   // 2) Read-before-decision: one line per step, only for files that changed.
   if (config.hintEnabled) {
     ctx.effect(() => ctx.on('agent/pre-step', async (payload, next) => {
-      if (!enabledForAgent(payload?.agent, config)) return next()
+      if (!enabledForAgent(payload?.agent)) return next()
       const decision = await next()
       if (decision.kind !== 'enter') return decision
       const session = payload.agent?.session
@@ -86,7 +86,7 @@ export function installHooks(ctx: Context, config: EvergreenConfig): void {
   //    never a silent write and never an approval prompt.
   if (config.gateEnabled) {
     ctx.effect(() => ctx.on('tools/pre-execute', async (exec, next) => {
-      if (!workspaceEnabledOf(exec, config)) return next()
+      if (!workspaceEnabledOf(exec)) return next()
       const intent = writeIntentOf(exec.name, exec.arguments)
       if (!intent) return next()
       const ws = workspaceOf(exec)

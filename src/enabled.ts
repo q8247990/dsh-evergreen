@@ -1,8 +1,19 @@
-/** Per-workspace activation: decide whether the plugin acts in one workspace. */
+/**
+ * Per-workspace activation, as asked by the rest of the plugin.
+ *
+ * The decision itself lives in `activate.ts` (`.dsh-evergreen/activation.json`). This module is
+ * only the seam: resolve the workspace a condition runs for, then ask that marker.
+ */
 
-import os from 'node:os'
-import path from 'node:path'
-import type { EvergreenConfig, EvergreenConfigInput, WorkspaceActivation } from './types.js'
+import {
+  activationEnabled,
+  readActivation,
+  resolveWorkspaceActivation,
+  workspaceEnabled,
+} from './activate.js'
+
+export { readActivation, resolveWorkspaceActivation, workspaceEnabled }
+export type { ActivationRecord } from './activate.js'
 
 /**
  * The workspace a plugin condition runs for. Tool `when` conditions and hooks
@@ -14,52 +25,12 @@ export function workspacePathOfAgent(agent: any): string {
   return typeof cwd === 'string' && cwd.length > 0 ? cwd : process.cwd()
 }
 
-function expandHome(entry: string): string {
-  if (entry === '~') return os.homedir()
-  if (entry.startsWith('~/')) return path.join(os.homedir(), entry.slice(2))
-  return entry
-}
-
-function matches(entry: string, target: string): boolean {
-  return entry === '*' || path.resolve(expandHome(entry)) === target
-}
-
-/**
- * Turn the configured keys into one explicit policy.
- *
- * `enabledWorkspaces` is authoritative when present: `[]` means no workspace,
- * `['*']` means all. The deprecated `workspaces` key keeps its old meaning
- * (empty or `*` meant all) for existing profiles. With neither key, the
- * historical default of all workspaces still applies.
- */
-export function resolveWorkspaceActivation(config: EvergreenConfigInput): WorkspaceActivation {
-  const enabled = config.enabledWorkspaces !== undefined
-    ? config.enabledWorkspaces
-    : config.workspaces !== undefined
-      ? (config.workspaces.length === 0 ? ['*'] : config.workspaces)
-      : ['*']
-  return {
-    enabled: [...enabled],
-    disabled: [...(config.disabledWorkspaces ?? [])],
-  }
-}
-
-/** Whether one workspace is active under an already-resolved policy. */
-export function workspaceEnabled(workspace: string, activation: WorkspaceActivation): boolean {
-  const target = path.resolve(workspace)
-  if (activation.disabled.some((entry) => matches(entry, target))) return false
-  return activation.enabled.some((entry) => matches(entry, target))
-}
-
-/** Whether one workspace is active under the mounted plugin's resolved config. */
-export function isWorkspaceEnabled(workspace: string, config: EvergreenConfig): boolean {
-  return workspaceEnabled(workspace, {
-    enabled: config.enabledWorkspaces,
-    disabled: config.disabledWorkspaces,
-  })
+/** Whether this plugin acts in one workspace: it was activated there, and not deactivated since. */
+export function isWorkspaceEnabled(workspace: string): boolean {
+  return activationEnabled(workspace)
 }
 
 /** Convenience condition for tool registration and hooks driven by an Agent. */
-export function enabledForAgent(agent: any, config: EvergreenConfig): boolean {
-  return isWorkspaceEnabled(workspacePathOfAgent(agent), config)
+export function enabledForAgent(agent: any): boolean {
+  return isWorkspaceEnabled(workspacePathOfAgent(agent))
 }

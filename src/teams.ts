@@ -7,7 +7,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { enabledForAgent } from './enabled.js'
 import { isWithin } from './paths.js'
 import { domainForPath, readDomains } from './store.js'
-import type { DomainRecord, EvergreenConfig } from './types.js'
+import type { DomainRecord } from './types.js'
 
 interface TeamTask {
   id: string
@@ -70,8 +70,8 @@ function annotate(
 }
 
 /** Register `evergreen_teams`; only mounted when the Team service is present. */
-export function registerTeamsTool(ctx: Context, settings: EvergreenConfig): void {
-  const when = ({ agent }: { agent: unknown }) => enabledForAgent(agent, settings)
+export function registerTeamsTool(ctx: Context): void {
+  const when = ({ agent }: { agent: unknown }) => enabledForAgent(agent)
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'evergreen_teams',
     description:

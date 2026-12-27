@@ -512,13 +512,10 @@ test('workspace-changes announcements become the durable knowledge change record
     on(_name, callback) { listener = callback; return () => {} },
     get: name => (name === 'workspaceChanges' ? service : undefined),
   }
-  installChangeRecorder(ctx, {
-    hintEnabled: true,
-    gateEnabled: true,
-    historyEnabled: true,
-    enabledWorkspaces: ['*'],
-    disabledWorkspaces: [],
-  })
+  // Only an activated workspace is recorded — that marker is the whole scope decision now.
+  const { writeActivation } = await import('../lib/activate.js')
+  await writeActivation(ws, true)
+  installChangeRecorder(ctx)
   // DSH stores the summary right after appending the event, so the recorder looks it up a microtask later.
   listener({ id: 'session-1', header: { cwd: ws } }, { type: 'workspace/changes', seq: 7, data: { turn: 2 } })
   let records = []
@@ -845,7 +842,7 @@ test('history filenames stay readable and safe for odd names', async () => {
   assert.match(historyLabel('a/b:c'), /^a-b-c-[0-9a-f]{6}$/)
 })
 
-test('workspace activation: explicit enabled/disabled lists, legacy migration, and defaults', () => {
+test('the legacy lists still resolve their old policy (the one-time import is all that reads them)', () => {
   assert.equal(workspaceEnabled('/home/me/ops', { enabled: ['*'], disabled: [] }), true)
   assert.equal(workspaceEnabled('/home/me/ops', { enabled: [], disabled: [] }), false)
   assert.equal(workspaceEnabled('/home/me/ops', { enabled: ['/home/me/ops'], disabled: [] }), true)
@@ -888,4 +885,220 @@ test('activation resolves the workspace from the agent session cwd', () => {
   const agent = { session: { header: { cwd: '/home/me/notes' } } }
   assert.equal(workspacePathOfAgent(agent), '/home/me/notes')
   assert.equal(workspacePathOfAgent({}), process.cwd())
+})
+
+/** Each of these owns a fresh tmpdir, but the marker cache and the import ledger are process-wide. */
+async function scopeModule(legacy) {
+  const scope = await import('../lib/activate.js')
+  scope.clearActivationCache()
+  scope.setLegacyActivation(legacy)
+  return scope
+}
+
+test('an omitted or empty list is not a scope policy (only a real list blocks the import)', async () => {
+  // Schemastery hands `apply()` an object where omitted arrays have become []: reading that as
+  // "no workspaces" would make every upgrading install go dark.
+  const { legacyScopePolicy } = await import('../lib/activate.js')
+  assert.equal(legacyScopePolicy({}), undefined)
+  assert.equal(legacyScopePolicy({ enabledWorkspaces: [], disabledWorkspaces: [], workspaces: [] }), undefined)
+  assert.equal(legacyScopePolicy(undefined), undefined)
+  // A real allowlist is honoured, and the old key keeps its meaning.
+  assert.deepEqual(legacyScopePolicy({ enabledWorkspaces: ['/y'] }), { enabled: ['/y'], disabled: [] })
+  assert.deepEqual(legacyScopePolicy({ workspaces: ['/y'] }), { enabled: ['/y'], disabled: [] })
+  // A disable list on its own keeps the old all-on default, minus what it names.
+  assert.deepEqual(legacyScopePolicy({ disabledWorkspaces: ['/x'] }), { enabled: ['*'], disabled: ['/x'] })
+})
+
+test('activation: the marker is the only fact, and deactivating keeps every file', async () => {
+  const scope = await scopeModule(undefined)
+  const { isWorkspaceEnabled } = await import('../lib/enabled.js')
+  const ws = await workspace()
+
+  assert.equal(isWorkspaceEnabled(ws), false)
+  await scope.writeActivation(ws, true)
+  assert.equal(isWorkspaceEnabled(ws), true)
+  assert.equal((await fs.readFile(path.join(ws, '.dsh-evergreen', scope.ACTIVATION_FILE), 'utf8'))
+    .includes('"enabled": true'), true)
+
+  await scope.writeActivation(ws, false, '第三方仓库，别写脏')
+  assert.equal(isWorkspaceEnabled(ws), false)
+  const record = scope.readActivation(ws)
+  assert.equal(record.enabled, false)
+  assert.equal(record.note, '第三方仓库，别写脏')
+  // Nothing was deleted: the documents and the registry are exactly where they were.
+  assert.match(await fs.readFile(path.join(ws, 'RUNBOOK.md'), 'utf8'), /runbook/)
+  await assert.rejects(fs.readFile(path.join(ws, '.dsh-evergreen', 'dreams.md')))
+
+  // Deactivating somewhere that never had our directory does not create one.
+  const fresh = await workspace()
+  await scope.writeActivation(fresh, false)
+  await assert.rejects(fs.stat(path.join(fresh, '.dsh-evergreen')), /ENOENT/)
+})
+
+test('the one-time import keeps a workspace that was in use, and leaves a shared one to opt in', async () => {
+  const { OVERLAY_MARKER } = await import('../lib/index-gen.js')
+  const { isWorkspaceEnabled } = await import('../lib/enabled.js')
+
+  // (a) It was really running here: our generated overlay sits at the root.
+  let scope = await scopeModule(undefined)
+  const used = await workspace()
+  await writeDomains(used, DOMAINS)
+  await fs.writeFile(path.join(used, 'AGENTS.local.md'), `${OVERLAY_MARKER}\n# Workspace areas (generated)\n`)
+  assert.equal(isWorkspaceEnabled(used), true)
+  const imported = JSON.parse(await fs.readFile(path.join(used, '.dsh-evergreen', scope.ACTIVATION_FILE), 'utf8'))
+  assert.equal(imported.enabled, true)
+  assert.equal(imported.note, scope.MIGRATION_NOTE)
+
+  // (b) Knowledge alone — a clone, or docs committed without the marker — is not evidence of use.
+  scope = await scopeModule(undefined)
+  const shared = await workspace()
+  await writeDomains(shared, DOMAINS)
+  assert.equal(isWorkspaceEnabled(shared), false)
+  await assert.rejects(fs.readFile(path.join(shared, '.dsh-evergreen', scope.ACTIVATION_FILE)))
+
+  // (c) The old profile's allowlist did not include it, so it stays inert and no marker is invented.
+  scope = await scopeModule(resolveWorkspaceActivation({ enabledWorkspaces: ['/somewhere/else'] }))
+  const off = await workspace()
+  await writeDomains(off, DOMAINS)
+  await fs.writeFile(path.join(off, '.dsh-evergreen', 'dream.json'), '{}\n')
+  assert.equal(isWorkspaceEnabled(off), false)
+  await assert.rejects(fs.readFile(path.join(off, '.dsh-evergreen', scope.ACTIVATION_FILE)))
+
+  // ...and the same workspace *is* imported when the old policy named it.
+  scope = await scopeModule(resolveWorkspaceActivation({ enabledWorkspaces: [off] }))
+  assert.equal(isWorkspaceEnabled(off), true)
+
+  await scopeModule(undefined)
+})
+
+test('deactivating pauses the dream task and reactivating resumes it', async () => {
+  const { setDreamTaskActive } = await import('../lib/dream.js')
+  const ws = await workspace()
+  await fs.mkdir(path.join(ws, '.dsh-evergreen'), { recursive: true })
+  await fs.writeFile(path.join(ws, '.dsh-evergreen', 'dream.json'),
+    `${JSON.stringify({ taskId: 'task-1', title: '梦', everyHours: 168, deep: false, quietMinutes: 30, events: true }, null, 2)}\n`)
+  // A stateful stub: the point is that pause then resume really flips it, and that a task already
+  // in the wanted state is not rewritten.
+  const calls = []
+  const task = { id: 'task-1', updatedAt: 'rev-1', status: 'active', scheduledAt: '2026-12-31T07:00:00.000Z' }
+  const ctx = {
+    schedule: {
+      view: async () => ({ ...task }),
+      edit: async (request) => {
+        calls.push(request)
+        task.status = request.patch.active === true ? 'active' : 'paused'
+        task.updatedAt = `rev-${String(calls.length + 1)}`
+        return { id: task.id }
+      },
+      create: async () => ({ id: 'unused' }),
+      run: async () => ({}),
+    },
+  }
+  assert.match(await setDreamTaskActive(ctx, ws, false), /已暂停/)
+  assert.deepEqual(calls[0].patch, { active: false })
+  assert.equal(calls[0].expectedUpdatedAt, 'rev-1')
+  assert.match(await setDreamTaskActive(ctx, ws, true), /已恢复/)
+  assert.deepEqual(calls[1].patch, { active: true })
+  assert.equal(calls[0].id, 'task-1')
+  // Already in the wanted state: nothing is written.
+  assert.match(await setDreamTaskActive(ctx, ws, true), /本来就没停/)
+  assert.equal(calls.length, 2)
+  const bare = await workspace()
+  assert.match(await setDreamTaskActive(ctx, bare, false), /没排整理任务/)
+  assert.equal(calls.length, 2)
+})
+
+test('a workspace that cannot hold the marker cannot be activated, and nothing is written elsewhere', async () => {
+  const scope = await scopeModule(undefined)
+  const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'evergreen-readonly-'))
+  const ws = path.join(parent, 'repo')
+  await fs.mkdir(ws)
+  await fs.chmod(ws, 0o500) // no create permission: `.dsh-evergreen/` cannot be made
+  try {
+    await assert.rejects(scope.writeActivation(ws, true))
+    await assert.rejects(fs.stat(path.join(ws, '.dsh-evergreen')), /ENOENT/)
+  } finally {
+    await fs.chmod(ws, 0o700)
+    await fs.rm(parent, { recursive: true, force: true })
+  }
+})
+
+test('the host sees two resident tools and nothing else until a workspace is activated', async () => {
+  const scope = await scopeModule(undefined)
+  const plugin = await import('../lib/index.js')
+  const registered = []
+  const ctx = {
+    effect: (run) => run(),
+    tools: { register: (tool, options) => registered.push({ tool, options }) },
+    inject: () => {},
+    on: () => () => {},
+  }
+  plugin.apply(ctx, {})
+
+  const resident = registered.filter(item => !item.options).map(item => item.tool.name).sort()
+  const gated = registered.filter(item => item.options).map(item => item.tool.name)
+  assert.deepEqual(resident, ['evergreen_activate', 'evergreen_status'])
+  assert.ok(gated.includes('evergreen_open_domain'))
+  assert.ok(gated.every(name => name.startsWith('evergreen_')))
+
+  const ws = await workspace()
+  const exec = { agent: { session: { header: { cwd: ws } } } }
+  const call = (name, args = {}) => registered.find(item => item.tool.name === name).tool.execute(args, exec)
+  const visible = (name) => registered.find(item => item.tool.name === name).options.when({ agent: exec.agent })
+
+  // Unactivated: the gated tools are not offered at all, and status says so plainly.
+  assert.equal(visible('evergreen_open_domain'), false)
+  assert.match(await call('evergreen_status'), /还没接入/)
+
+  // Knowledge that arrived from elsewhere is named, never reported as empty.
+  await writeDomains(ws, DOMAINS)
+  assert.match(await call('evergreen_status'), /已经有这个插件的知识/)
+  assert.match(await call('evergreen_status'), /领域 2 个/)
+
+  // One call activates: the marker exists, the rest becomes visible, and the next step is taught.
+  const activated = await call('evergreen_activate', { enabled: true })
+  assert.match(activated, /已接入本工作区/)
+  assert.match(activated, /现在还没有领域|都在，清单也重新生成了/)
+  assert.equal(scope.readActivation(ws).enabled, true)
+  assert.equal(visible('evergreen_open_domain'), true)
+  // The dream and teams tools live behind `ctx.inject`, so this stub never sees them registered.
+  assert.equal(registered.some(item => item.tool.name === 'evergreen_dream'), false)
+
+  // With areas on disk, activating rebuilds the generated list rather than leaving it stale.
+  await call('evergreen_activate', { enabled: false, note: '第三方仓库，别写脏' })
+  assert.match(await call('evergreen_status'), /已停用/)
+  assert.match(await call('evergreen_status'), /第三方仓库，别写脏/)
+  assert.equal(visible('evergreen_open_domain'), false)
+  await call('evergreen_activate', { enabled: true })
+  const overlay = await fs.readFile(path.join(ws, 'AGENTS.local.md'), 'utf8')
+  assert.match(overlay, /「文档」docs（\d+ 篇）/)
+  assert.match(overlay, /「部署手册」RUNBOOK.md/)
+  assert.match(await call('evergreen_status'), /已接入/)
+
+  await scopeModule(undefined)
+})
+
+test('deactivating takes back the generated overlay and never touches one you wrote', async () => {
+  const scope = await scopeModule(undefined)
+  const { OVERLAY_MARKER } = await import('../lib/index-gen.js')
+  const ws = await workspace()
+  const generated = `${OVERLAY_MARKER}\n# Workspace areas (generated)\n- 「文档」docs（1 篇）\n`
+  await fs.writeFile(path.join(ws, 'AGENTS.local.md'), generated)
+
+  assert.match(await scope.parkOverlay(ws), /已把生成的 AGENTS.local.md/)
+  await assert.rejects(fs.readFile(path.join(ws, 'AGENTS.local.md')), /ENOENT/)
+  assert.ok((await fs.readFile(path.join(ws, '.dsh-evergreen', scope.PARKED_OVERLAY), 'utf8'))
+    .startsWith(OVERLAY_MARKER))
+
+  assert.match(await scope.restoreOverlay(ws), /已放回 AGENTS.local.md/)
+  assert.ok((await fs.readFile(path.join(ws, 'AGENTS.local.md'), 'utf8')).startsWith(OVERLAY_MARKER))
+
+  // A hand-written overlay is left exactly where it is, in both directions.
+  await fs.writeFile(path.join(ws, 'AGENTS.local.md'), '# mine\n')
+  assert.match(await scope.parkOverlay(ws), /没动它/)
+  assert.match(await fs.readFile(path.join(ws, 'AGENTS.local.md'), 'utf8'), /^# mine/)
+  // Restoring with nothing parked says nothing at all.
+  await scopeModule(undefined)
+  const quiet = await workspace()
+  assert.equal(await scope.restoreOverlay(quiet), undefined)
 })

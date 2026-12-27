@@ -12,13 +12,13 @@ import path from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-schedule'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { setDreamToggle } from './activate.js'
 import { enabledForAgent, isWorkspaceEnabled } from './enabled.js'
 import { writeIntentOf } from './gate.js'
 import { DREAMS_FILE, dreamDue, formatDreamDue, formatWorkList } from './dream-due.js'
 import { beginDreamRun, finishDreamRun, recentPending } from './ledger.js'
 import { memoryDir, workspaceOf } from './paths.js'
 import { atomicWrite } from './store.js'
-import type { EvergreenConfig } from './types.js'
 
 const DREAM_FILE = 'dream.json'
 
@@ -75,7 +75,8 @@ export interface DreamSchedule {
   edit(request: {
     id: never
     action: 'update'
-    patch: { title: string; prompt: string; timing: unknown; target?: unknown }
+    /** Only the fields to change. `active: false` pauses a task, `true` resumes it. */
+    patch: { title?: string; prompt?: string; timing?: unknown; target?: unknown; active?: boolean }
     expectedUpdatedAt: string | null
   }): Promise<{ id: string } | { code: string }>
   create(request: {
@@ -231,6 +232,43 @@ async function record(ws: string, record: DreamRecord): Promise<void> {
   await atomicWrite(path.join(memoryDir(ws), DREAM_FILE), `${JSON.stringify(record, null, 2)}\n`)
 }
 
+/**
+ * Pause or resume this workspace's tidy-up task, so "deactivated" really means nothing wakes.
+ *
+ * A workspace with no task on record is a no-op — deactivating must not invent one, and
+ * reactivating must not resurrect a task the person deleted.
+ */
+export async function setDreamTaskActive(ctx: Context, ws: string, active: boolean): Promise<string> {
+  const existing = await readDream(ws)
+  if (!existing) return active ? '没有排着的整理任务，没什么要恢复。' : '这个工作区没排整理任务，无需暂停。'
+  // Reached only through the toggle registered from inside `ctx.inject(['schedule'])`, so the
+  // service is there; anything thrown is reported by the caller as "left as it was".
+  const schedule = ctx.schedule as unknown as DreamSchedule
+  const wanted = active ? 'active' : 'paused'
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const viewed = await schedule.view({ id: existing.taskId as never })
+    if ('code' in viewed) return `那条整理任务已经不在了（${viewed.code}），不动它。`
+    if (viewed.status === wanted) {
+      return active ? '整理任务本来就没停，继续按原排程走。' : '整理任务已经是暂停状态。'
+    }
+    if (viewed.status === 'ended') return '那条整理任务已经结束了，不重开；要用的话重新调一次 evergreen_dream。'
+    const edited = await schedule.edit({
+      id: viewed.id as never,
+      action: 'update',
+      patch: { active },
+      expectedUpdatedAt: viewed.updatedAt ?? null,
+    })
+    if (!('code' in edited)) {
+      return active
+        ? '整理任务已恢复，回到原来的排程。'
+        : '整理任务已暂停：停用期间不会再被叫醒。重新接入时会自动恢复。'
+    }
+    if (edited.code !== 'schedule_conflict') return `整理任务没能动（${edited.code}），保持原样。`
+    if (attempt === 1) return '整理任务正在被并发修改，没能改动；稍后再试一次。'
+  }
+  return '整理任务没能确认状态，保持原样。'
+}
+
 /** Pending quiet-window timers. Nothing else is held in memory: every signal lives in file mtimes. */
 const armTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
@@ -316,9 +354,12 @@ async function describeActivity(ws: string, recordValue: DreamRecord): Promise<s
 }
 
 /** Register `evergreen_dream`, `evergreen_dream_check`, and the activity detector. */
-export function registerDreamTool(ctx: Context, settings: EvergreenConfig): void {
-  const when = ({ agent }: { agent: unknown }) => enabledForAgent(agent, settings)
+export function registerDreamTool(ctx: Context): void {
+  const when = ({ agent }: { agent: unknown }) => enabledForAgent(agent)
   const schedule = () => ctx.schedule as unknown as DreamSchedule
+  // The resident `evergreen_activate` needs to pause and resume this task but has no scope of its
+  // own, so the only place that knows how hands itself over here.
+  setDreamToggle((target, active) => setDreamTaskActive(ctx, target, active))
 
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'evergreen_dream',
@@ -445,7 +486,7 @@ export function registerDreamTool(ctx: Context, settings: EvergreenConfig): void
     const stop = ctx.on('tools/post-execute', async (exec, result, next) => {
       const decision = await next()
       if (result.isError) return decision
-      if (!isWorkspaceEnabled(workspaceOf(exec), settings)) return decision
+      if (!isWorkspaceEnabled(workspaceOf(exec))) return decision
       const intent = writeIntentOf(exec.name, exec.arguments)
       if (intent === undefined) return decision
       const ws = workspaceOf(exec)

@@ -21,3 +21,13 @@ export function clock(epochMs: number): string {
   const date = new Date(epochMs)
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
+
+/** `2026-12-26T10:40:00+08:00` — the timestamp durable records carry: local wall time with its offset. */
+export function localIso(date: Date = new Date()): string {
+  const offsetMinutes = -date.getTimezoneOffset()
+  const sign = offsetMinutes >= 0 ? '+' : '-'
+  const abs = Math.abs(offsetMinutes)
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+    + `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+    + `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`
+}

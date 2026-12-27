@@ -1,14 +1,23 @@
 /** Model-facing tools: areas, index, proposals, history, dreams, teams. */
 
+import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import {
+  ACTIVATION_FILE,
+  PARKED_OVERLAY,
+  parkOverlay,
+  readActivation,
+  restoreOverlay,
+  toggleDreamTask,
+  writeActivation,
+} from './activate.js'
 import { enabledForAgent } from './enabled.js'
-import type { EvergreenConfig } from './types.js'
 import { registerDreamTool } from './dream.js'
 import { appendHistoryNote } from './history.js'
 import { formatNearby } from './nearby.js'
-import { displayPath, isInside } from './paths.js'
+import { displayPath, isInside, memoryDir } from './paths.js'
 import { applyProposal, listProposals, proposalsDir, readProposal } from './proposals.js'
 import { overlayNote, rebuildIndex } from './index-gen.js'
 import { mergeDomains, openDomain, removeDomain, renameDomain, splitDomain } from './lifecycle.js'
@@ -39,11 +48,182 @@ function cleanName(value: string): string | undefined {
   return name
 }
 
-/** Register every tool whose service is always available; dreams and teams mount on demand. */
-export function registerTools(ctx: Context, settings: EvergreenConfig): void {
-  // Hide every tool outside the configured workspaces: an un-listened view costs
-  // no prompt tokens and leaves the gate/hints inert there too.
-  const when = ({ agent }: { agent: unknown }) => enabledForAgent(agent, settings)
+/** How many Markdown files the registered areas actually hold. Read-only, bounded. */
+async function countAreaDocs(ws: string, domains: { paths: string[] }[]): Promise<number> {
+  const seen = new Set<string>()
+  const walk = async (abs: string, depth: number): Promise<void> => {
+    if (seen.size >= 500 || depth > 4) return
+    let stat
+    try {
+      stat = await fs.stat(abs)
+    } catch {
+      return
+    }
+    if (stat.isFile()) {
+      if (abs.endsWith('.md')) seen.add(displayPath(ws, abs))
+      return
+    }
+    let entries: import('node:fs').Dirent[]
+    try {
+      entries = await fs.readdir(abs, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
+      await walk(path.join(abs, entry.name), depth + 1)
+    }
+  }
+  for (const domain of domains) for (const area of domain.paths) await walk(path.resolve(ws, area), 0)
+  return seen.size
+}
+
+/** Whether this workspace has a dream task on record — and one honest line about it. */
+async function dreamTaskNote(ws: string): Promise<{ armed: boolean; note: string }> {
+  try {
+    const raw = JSON.parse(await fs.readFile(path.join(memoryDir(ws), 'dream.json'), 'utf8')) as { taskId?: string }
+    if (typeof raw?.taskId === 'string' && raw.taskId.length > 0) {
+      return { armed: true, note: '已排（本工作区就这一条：活动触发 + 兜底周期）' }
+    }
+    return { armed: true, note: '已排（旧记录里没留任务 id）' }
+  } catch {
+    return { armed: false, note: '未排' }
+  }
+}
+
+/** What the two resident tools say about a workspace. Never writes anything. */
+async function describeScope(ws: string): Promise<string> {
+  const record = readActivation(ws)
+  const domains = await readDomains(ws)
+  const pending = (await listProposals(ws)).filter(item => item.status === 'pending').length
+  const areaNote = domains.length > 0
+    ? `领域 ${String(domains.length)} 个，登记到 ${String(await countAreaDocs(ws, domains))} 篇 Markdown。`
+    : '还没有任何领域——知识没有能落的地方。'
+  const pendingNote = pending > 0 ? `待审提案 ${String(pending)} 条（evergreen_proposals）。` : ''
+
+  if (record?.enabled === false) {
+    const dream = await dreamTaskNote(ws)
+    const parkedLine = await fs.stat(path.join(memoryDir(ws), PARKED_OVERLAY))
+      .then(() => `生成的 AGENTS.local.md 收在 .dsh-evergreen/${PARKED_OVERLAY}，接回来会自动放回。`)
+      .catch(() => '')
+    return [
+      `本工作区已停用（${record.at || '时间未记录'}${record.note ? `：${record.note}` : ''}）。`,
+      `知识一个都没动：${areaNote}${pendingNote}`,
+      ...(parkedLine.length > 0 ? [parkedLine] : []),
+      `整理任务：${dream.armed ? '已暂停，接回来会自动恢复。' : '这里本来就没排过。'}`,
+      '要接回来说一句：「这个项目接回来」。',
+    ].join('\n')
+  }
+
+  if (record?.enabled === true) {
+    const dream = await dreamTaskNote(ws)
+    return [
+      `本工作区已接入${record.note ? `（${record.note}）` : ''}。`,
+      areaNote + pendingNote,
+      `整理任务：${dream.note}。`,
+      '看完整列表用 evergreen_domains；想停掉说一句：「这个项目别再记了」。',
+    ].join('\n')
+  }
+
+  if (domains.length > 0) {
+    return [
+      '本工作区还没接入，但这里已经有这个插件的知识：',
+      `${areaNote}${pendingNote}`,
+      '（多半是整个文件夹拷过来的，或者只提交了知识、没提交接入标记。）',
+      '要接着用就说一句：「给这个项目开一份项目记忆」；不想用就不动它——这些本来就是普通 Markdown。',
+    ].join('\n')
+  }
+
+  return [
+    '本工作区还没接入：这里没有工具生效，不落盘，也不拦任何写入。',
+    '要接入就说一句：「给这个项目开一份项目记忆」。',
+    '接入之后：知识按主题登记成 Markdown，AI 写到没登记的地方先给你审阅，改动自动留一行时间线，'
+      + '重复和过时的自己收拾；停用不删任何东西。',
+  ].join('\n')
+}
+
+/** Register the two resident tools, then everything that exists only in an activated workspace. */
+export function registerTools(ctx: Context): void {
+  // An unactivated workspace sees these two and nothing else. That is what makes
+  // 「给这个项目开一份项目记忆」 sayable somewhere where nothing else is registered.
+  ctx.effect(() => ctx.tools.register(defineTool({
+    name: 'evergreen_status',
+    description:
+      '只读：本工作区与 dsh-evergreen 的关系——还没接入 / 已接入（几个领域、几篇文档、几条待审提案、整理任务排了没有）'
+      + ' / 已停用（带原因）。用来回答「这个项目里的记忆现在是什么状态」，并告诉你下一步该说什么。不写任何东西。',
+    parameters: {},
+    output: { schema: { type: 'string' }, render: (_args, value) => text(value) },
+    async execute(_args, exec) {
+      return describeScope(readAgentWorkspace(exec))
+    },
+  })))
+
+  ctx.effect(() => ctx.tools.register(defineTool({
+    name: 'evergreen_activate',
+    description:
+      '接入或停用本工作区：写 .dsh-evergreen/activation.json，这是生效范围的唯一事实源，跟着仓库走，不在任何配置里。'
+      + 'enabled=true 之后这个工作区的每条会话都带上全部领域工具与提示，并把停用期间收走的 AGENTS.local.md 放回、'
+      + '恢复整理任务、照注册表重建清单。enabled=false 只剩 evergreen_status 和这个工具：不拦写入、不留时间线、'
+      + '不给提示，知识文件一个都不动，可以带一句给人看的原因（note）。'
+      + '用户说「给这个项目开一份项目记忆」就是 true，说「这个项目别再记了」就是 false。',
+    parameters: {
+      enabled: { type: 'boolean', required: true, description: 'true = 接入本工作区；false = 停用（所有文件保留）' },
+      note: { type: 'string', description: '给人看的一句话，通常是停用的原因，如「第三方仓库，别写脏」' },
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => text(value) },
+    async execute(args, exec) {
+      const ws = readAgentWorkspace(exec)
+      const wasEnabled = readActivation(ws)?.enabled === true
+      let record, landed
+      try {
+        ;({ record, landed } = await writeActivation(ws, args.enabled, args.note))
+      } catch (error) {
+        return `没能写入 .dsh-evergreen/${ACTIVATION_FILE}：${(error as Error).message}。`
+          + '范围只记在这里，不放别处——这里写不了文件的工作区，也没法记知识。'
+      }
+
+      if (!landed) {
+        return '这个工作区里本来就没有这个插件的任何东西，所以没有要停的：也没写任何文件。'
+          + '想开始记的时候说一句：「给这个项目开一份项目记忆」。'
+      }
+      const lines: string[] = []
+      if (args.enabled) {
+        lines.push(wasEnabled
+          ? `这个工作区本来就是接入状态，只更新了记录（${record.at}）。`
+          : `已接入本工作区：.dsh-evergreen/${ACTIVATION_FILE} = enabled:true（${record.at}）。`)
+        const restored = await restoreOverlay(ws)
+        if (restored) lines.push(restored)
+        const domains = await readDomains(ws)
+        if (domains.length === 0) {
+          lines.push('现在还没有领域。下一句就说这个，例如：'
+            + '「把 RUNBOOK.md 这块部署流程开成一个领域，叫「部署手册」」。')
+        } else {
+          const { docCount, overlay } = await rebuildIndex(ws, domains)
+          lines.push(`领域 ${String(domains.length)} 个、${String(docCount)} 篇文档都在，清单也重新生成了。`
+            + `${overlayNote(overlay)}`)
+        }
+        const dream = await toggleDreamTask(ws, true)
+        if (dream) lines.push(dream)
+        lines.push('不想用了随时说一句：「这个项目别再记了」。')
+        return lines.join('\n')
+      }
+
+      lines.push(`已停用本工作区：.dsh-evergreen/${ACTIVATION_FILE} = enabled:false（${record.at}）。`)
+      lines.push('这里只剩 evergreen_status 和 evergreen_activate：不拦写入、不留时间线、不给提示。')
+      lines.push(await parkOverlay(ws))
+      const dream = await toggleDreamTask(ws, false)
+      if (dream) lines.push(dream)
+      const domains = await readDomains(ws)
+      if (domains.length > 0) {
+        lines.push(`领域 ${String(domains.length)} 个和全部文档原样留在 .dsh-evergreen/，一句「这个项目接回来」就恢复。`)
+      }
+      return lines.join('\n')
+    },
+  })))
+
+  // Everything below exists only where the workspace was activated: an unactivated view
+  // costs no prompt tokens, and the gate, hints, and history stay inert there too.
+  const when = ({ agent }: { agent: unknown }) => enabledForAgent(agent)
 
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'evergreen_open_domain',
@@ -309,6 +489,6 @@ export function registerTools(ctx: Context, settings: EvergreenConfig): void {
     },
   }), { when }))
 
-  ctx.inject(['schedule'], (scoped) => registerDreamTool(scoped, settings))
-  ctx.inject(['agentTeams'], (scoped) => registerTeamsTool(scoped, settings))
+  ctx.inject(['schedule'], (scoped) => registerDreamTool(scoped))
+  ctx.inject(['agentTeams'], (scoped) => registerTeamsTool(scoped))
 }

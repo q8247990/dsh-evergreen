@@ -17,7 +17,6 @@ import type {} from '@deepseek-ai/dsh-session'
 import { isWorkspaceEnabled } from './enabled.js'
 import { displayPath, isInside, memoryDir } from './paths.js'
 import { atomicWrite, domainForPath, readDomains } from './store.js'
-import type { EvergreenConfig } from './types.js'
 
 export const CHANGES_FILE = 'changes.jsonl'
 
@@ -211,12 +210,12 @@ async function captureTurn(
  * The summary is only stored by dsh-workspace-changes right after it appends the event, so the lookup is deferred to
  * a microtask. Recording never throws into the Session that appended the event.
  */
-export function installChangeRecorder(ctx: Context, settings: EvergreenConfig): void {
+export function installChangeRecorder(ctx: Context): void {
   ctx.effect(() => ctx.on('session/event', (session, event) => {
     if ((event as { type: string }).type !== 'workspace/changes') return
     const ws = session?.header?.cwd
     if (typeof ws !== 'string' || ws.length === 0) return
-    if (!isWorkspaceEnabled(ws, settings)) return
+    if (!isWorkspaceEnabled(ws)) return
     const service = serviceOf(ctx)
     if (service === undefined) return
     const turn = (event.data as { turn?: number } | undefined)?.turn ?? 0

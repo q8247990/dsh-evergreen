@@ -27,7 +27,10 @@ export interface ProposalRecord {
   appliedAt?: string
 }
 
-/** One resolved activation policy for a mounted plugin. */
+/**
+ * One resolved **legacy** activation policy. Kept only so the one-time import in `activate.ts`
+ * can answer "was this workspace enabled before activation markers existed?".
+ */
 export interface WorkspaceActivation {
   /** Workspace directories to act in; `['*']` means all, `[]` means none. */
   enabled: string[]
@@ -35,27 +38,33 @@ export interface WorkspaceActivation {
   disabled: string[]
 }
 
-/** Runtime configuration; every field has a schema default or a documented default. */
+/**
+ * Runtime configuration; every field has a schema default.
+ *
+ * Which workspaces the plugin acts in is **not** configuration: it is
+ * `.dsh-evergreen/activation.json` in the workspace itself. See `docs/SCOPE.md`.
+ */
 export interface EvergreenConfig {
   hintEnabled: boolean
   gateEnabled: boolean
   historyEnabled: boolean
-  /**
-   * Workspaces this plugin acts in, as absolute paths. `['*']` means every
-   * workspace, `[]` means none, and otherwise only the listed workspaces see
-   * the tools, hints, gate, and history.
-   */
-  enabledWorkspaces: string[]
-  /** Workspaces excluded even when enabled. `['*']` disables every workspace. */
-  disabledWorkspaces: string[]
 }
 
-/** Config before activation is resolved, including the deprecated `workspaces` key. */
+/** Config as it arrives from the profile, including the three deprecated workspace lists. */
 export interface EvergreenConfigInput extends Partial<EvergreenConfig> {
   /**
-   * @deprecated Use `enabledWorkspaces`. Legacy allowlist: empty or `['*']`
-   * meant every workspace; otherwise only the listed workspaces were enabled.
-   * Read only when `enabledWorkspaces` is absent.
+   * @deprecated Removed. Where the plugin acts is the workspace's own
+   * `.dsh-evergreen/activation.json`; these lists are read once, to migrate a
+   * workspace that was already in use, and then never decide anything.
+   */
+  enabledWorkspaces?: string[]
+  /**
+   * @deprecated See `enabledWorkspaces`.
+   */
+  disabledWorkspaces?: string[]
+  /**
+   * @deprecated Legacy allowlist: empty or `['*']` meant every workspace;
+   * otherwise only the listed workspaces were enabled. See `enabledWorkspaces`.
    */
   workspaces?: string[]
 }
