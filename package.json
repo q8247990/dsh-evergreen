@@ -21,7 +21,7 @@
   ],
   "engines": {
     "node": ">=20",
-    "dsh": ">=0.2.3-alpha.2"
+    "dsh": ">=0.3.0-rc.1"
   },
   "license": "MIT",
   "repository": {

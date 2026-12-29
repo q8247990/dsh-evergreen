@@ -90,6 +90,22 @@
           "zh": "上下文"
         }
       }
+    },
+    "sortKeys": {
+      "github_stars": {
+        "title": {
+          "en": "GitHub stars",
+          "zh": "GitHub 收藏"
+        },
+        "order": "desc"
+      },
+      "npm_weekly_downloads": {
+        "title": {
+          "en": "npm downloads (last week)",
+          "zh": "npm 周下载量（近一周）"
+        },
+        "order": "desc"
+      }
     }
   },
   "plugins": [
@@ -174,7 +190,11 @@
           "知识管理",
           "工作区知识",
           "常青"
-        ]
+        ],
+        "sortKeys": {
+          "github_stars": 2,
+          "npm_weekly_downloads": 173
+        }
       },
       "versions": [
         {

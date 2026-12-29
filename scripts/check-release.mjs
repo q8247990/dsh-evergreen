@@ -180,7 +180,12 @@ if (market) {
         }
         const declared = v.engines?.dsh
         if (!declared) warn(`index ${v.version}: engines.dsh is missing (install skips the version check)`)
-        else if (declared !== engines.dsh) err(`index ${v.version}: engines.dsh "${declared}" != package.json "${engines.dsh}"`)
+        else if (!/[<>=~^]/.test(declared)) err(`index ${v.version}: engines.dsh "${declared}" is not a SemVer range`)
+        // Only the version being released has to match package.json. An older entry states what
+        // *that* build needs, and re-tuning engines today must not retroactively rewrite it:
+        // 0.1.x–0.2.0 gate tools through `ctx.tools.register(tool, { when })`, which DSH 0.3
+        // removed, so their real window ends before 0.3; 0.2.1 onwards needs AgentToolRegistry.
+        else if (v.version === pkg.version && declared !== engines.dsh) err(`index ${v.version}: engines.dsh "${declared}" != package.json "${engines.dsh}"`)
       } else if (v?.source?.type === 'git') {
         if (!/^https:\/\//.test(v.source.url ?? '')) err(`index ${v.version}: git source.url must be https`)
         if (!/^[0-9a-f]{40}$/.test(v.source.commit ?? '')) err(`index ${v.version}: git source.commit must be a 40-hex SHA`)
@@ -271,6 +276,28 @@ if (verify && !offline) {
         err(`index publishTimestamp ${current.publishTimestamp} != npm ${at} (${published}); run \`pnpm release:stamp\``)
       } else ok(`index publishTimestamp matches npm (${published})`)
     }
+  }
+  // Each listed version mirrors what that tarball declares, not what today's package.json says:
+  // DSH filters by the index entry and then checks the package itself at install, so an entry that
+  // is stricter or looser than the published `engines.dsh` is a claim the package does not make.
+  // docs/user/guide/plugin-market.md: 「`engines.dsh` 应与包自身的 `engines.dsh` 一致」.
+  // A version whose real support window ended (an old `{ when }` build on DSH 0.3+) is retired by
+  // `npm deprecate`, which the index generator honours — not by narrowing the index entry here.
+  for (const v of list[0]?.versions ?? []) {
+    if (v?.source?.type !== 'npm') continue
+    // `npm view <name> --json` folds versions into an array, so ask for one version's engines.
+    let theirs
+    try {
+      const got = JSON.parse(npm(['view', `${pkg.name}@${v.version}`, 'engines', '--json']))
+      theirs = typeof got?.dsh === 'string' ? got.dsh : undefined
+    } catch {
+      warn(`cannot read ${pkg.name}@${v.version} from npm: engines.dsh not compared`)
+      continue
+    }
+    if (!theirs) warn(`npm's ${v.version} declares no engines.dsh: cannot compare (install falls back to its peer ranges)`)
+    else if (!v.engines?.dsh) err(`index ${v.version}: engines.dsh is missing while npm's package declares "${theirs}"`)
+    else if (v.engines.dsh !== theirs) err(`index ${v.version}: engines.dsh "${v.engines.dsh}" != npm's published "${theirs}"`)
+    else ok(`index ${v.version}: engines.dsh matches the published package ("${theirs}")`)
   }
   try {
     const tag = execFileSync('git', ['tag', '-l', `v${pkg.version}`], { cwd: root, encoding: 'utf8' }).trim()
