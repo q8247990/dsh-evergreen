@@ -112,7 +112,7 @@
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
     "pretest": "pnpm build",
-    "test": "node --test test/",
+    "test": "node --test",
     "release:check": "node scripts/check-release.mjs",
     "release:verify": "node scripts/check-release.mjs --verify",
     "release:stamp": "node scripts/stamp-index.mjs",
