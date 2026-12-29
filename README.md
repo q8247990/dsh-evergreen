@@ -36,7 +36,7 @@ set `gateEnabled: false`.
 
 ## Install
 
-Requires DSH **0.2.3-alpha.2 or newer** and Node ≥ 20. The marketplace filters by
+Requires DSH **0.3.0-rc.1 or newer** and Node ≥ 20. The marketplace filters by
 `engines.dsh`, so an incompatible Host never offers the version.
 
 ```bash

@@ -4,7 +4,7 @@ import path from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent-team'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { enabledForAgent } from './enabled.js'
+import type { GatedToolRegistry } from './gated.js'
 import { isWithin } from './paths.js'
 import { domainForPath, readDomains } from './store.js'
 import type { DomainRecord } from './types.js'
@@ -70,9 +70,8 @@ function annotate(
 }
 
 /** Register `evergreen_teams`; only mounted when the Team service is present. */
-export function registerTeamsTool(ctx: Context): void {
-  const when = ({ agent }: { agent: unknown }) => enabledForAgent(agent)
-  ctx.effect(() => ctx.tools.register(defineTool({
+export function registerTeamsTool(ctx: Context, gated: GatedToolRegistry): void {
+  gated.register(defineTool({
     name: 'evergreen_teams',
     description:
       '把 Team 任务的写权（writeScopes）对齐到领域：列出任务、每个写权归属的领域，'
@@ -107,5 +106,5 @@ export function registerTeamsTool(ctx: Context): void {
       lines.unshift(`${filtered.length} 个任务（${active} 个待办）；${misaligned} 个写权没有对应领域。`)
       return lines.join('\n')
     },
-  }), { when }))
+  }))
 }

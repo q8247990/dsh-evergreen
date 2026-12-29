@@ -1026,25 +1026,41 @@ test('a workspace that cannot hold the marker cannot be activated, and nothing i
 test('the host sees two resident tools and nothing else until a workspace is activated', async () => {
   const scope = await scopeModule(undefined)
   const plugin = await import('../lib/index.js')
-  const registered = []
+  // DSH 0.3 gates tools with an AgentToolRegistry: the plugin includes it and, per Agent,
+  // sets the visible names. The stub hands back the real registry and one live Agent so
+  // revalidate() and the agent/created listener can do their work.
+  const resident = []
+  const ws = await workspace()
+  const agent = { session: { header: { cwd: ws } } }
+  const liveAgents = [agent]
+  const listeners = {}
+  let gate = null
   const ctx = {
     effect: (run) => run(),
-    tools: { register: (tool, options) => registered.push({ tool, options }) },
+    tools: {
+      register: (tool) => { resident.push(tool) },
+      include: (registry) => { gate = registry },
+    },
+    agents: { list: () => liveAgents },
     inject: () => {},
-    on: () => () => {},
+    on: (event, fn) => {
+      (listeners[event] ??= []).push(fn)
+      return () => {}
+    },
   }
   plugin.apply(ctx, {})
 
-  const resident = registered.filter(item => !item.options).map(item => item.tool.name).sort()
-  const gated = registered.filter(item => item.options).map(item => item.tool.name)
-  assert.deepEqual(resident, ['evergreen_activate', 'evergreen_status'])
-  assert.ok(gated.includes('evergreen_open_domain'))
-  assert.ok(gated.every(name => name.startsWith('evergreen_')))
+  assert.deepEqual(resident.map(item => item.name).sort(), ['evergreen_activate', 'evergreen_status'])
+  const all = () => gate.getAll().map(item => item.name)
+  assert.ok(all().includes('evergreen_open_domain'))
+  assert.ok(all().every(name => name.startsWith('evergreen_')))
 
-  const ws = await workspace()
-  const exec = { agent: { session: { header: { cwd: ws } } } }
-  const call = (name, args = {}) => registered.find(item => item.tool.name === name).tool.execute(args, exec)
-  const visible = (name) => registered.find(item => item.tool.name === name).options.when({ agent: exec.agent })
+  const exec = { agent }
+  const call = (name, args = {}) => {
+    const tool = resident.find(item => item.name === name) ?? gate.getAll().find(item => item.name === name)
+    return tool.execute(args, exec)
+  }
+  const visible = (name) => gate.getAll(agent).some(item => item.name === name)
 
   // Unactivated: the gated tools are not offered at all, and status says so plainly.
   assert.equal(visible('evergreen_open_domain'), false)
@@ -1061,14 +1077,20 @@ test('the host sees two resident tools and nothing else until a workspace is act
   assert.match(activated, /现在还没有领域|都在，清单也重新生成了/)
   assert.equal(scope.readActivation(ws).enabled, true)
   assert.equal(visible('evergreen_open_domain'), true)
+  // An Agent created after the activation earns the same set through agent/created.
+  const lateAgent = { session: { header: { cwd: ws } } }
+  liveAgents.push(lateAgent)
+  for (const fn of listeners['agent/created'] ?? []) await fn({ agent: lateAgent })
+  assert.ok(gate.getAll(lateAgent).some(item => item.name === 'evergreen_open_domain'))
   // The dream and teams tools live behind `ctx.inject`, so this stub never sees them registered.
-  assert.equal(registered.some(item => item.tool.name === 'evergreen_dream'), false)
+  assert.equal(all().includes('evergreen_dream'), false)
 
   // With areas on disk, activating rebuilds the generated list rather than leaving it stale.
   await call('evergreen_activate', { enabled: false, note: '第三方仓库，别写脏' })
   assert.match(await call('evergreen_status'), /已停用/)
   assert.match(await call('evergreen_status'), /第三方仓库，别写脏/)
   assert.equal(visible('evergreen_open_domain'), false)
+  assert.equal(gate.getAll(lateAgent).some(item => item.name === 'evergreen_open_domain'), false)
   await call('evergreen_activate', { enabled: true })
   const overlay = await fs.readFile(path.join(ws, 'AGENTS.local.md'), 'utf8')
   assert.match(overlay, /「文档」docs（\d+ 篇）/)

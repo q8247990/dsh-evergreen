@@ -13,7 +13,7 @@ import {
   toggleDreamTask,
   writeActivation,
 } from './activate.js'
-import { enabledForAgent } from './enabled.js'
+import { createGatedTools } from './gated.js'
 import { registerDreamTool } from './dream.js'
 import { appendHistoryNote } from './history.js'
 import { formatNearby } from './nearby.js'
@@ -144,6 +144,8 @@ async function describeScope(ws: string): Promise<string> {
 
 /** Register the two resident tools, then everything that exists only in an activated workspace. */
 export function registerTools(ctx: Context): void {
+  const gated = createGatedTools(ctx)
+
   // An unactivated workspace sees these two and nothing else. That is what makes
   // 「给这个项目开一份项目记忆」 sayable somewhere where nothing else is registered.
   ctx.effect(() => ctx.tools.register(defineTool({
@@ -186,6 +188,8 @@ export function registerTools(ctx: Context): void {
         return '这个工作区里本来就没有这个插件的任何东西，所以没有要停的：也没写任何文件。'
           + '想开始记的时候说一句：「给这个项目开一份项目记忆」。'
       }
+      // The activation state is the gate's only input: every live Agent re-earns or loses the tools now.
+      gated.revalidate()
       const lines: string[] = []
       if (args.enabled) {
         lines.push(wasEnabled
@@ -223,9 +227,7 @@ export function registerTools(ctx: Context): void {
 
   // Everything below exists only where the workspace was activated: an unactivated view
   // costs no prompt tokens, and the gate, hints, and history stay inert there too.
-  const when = ({ agent }: { agent: unknown }) => enabledForAgent(agent)
-
-  ctx.effect(() => ctx.tools.register(defineTool({
+  gated.register(defineTool({
     name: 'evergreen_open_domain',
     description:
       '开一个领域，或把路径并进已有领域。领域是「自然语言名字 + 一组路径」：没有 owner、没有 id。'
@@ -274,9 +276,9 @@ export function registerTools(ctx: Context): void {
         + (nearby.length > 0 ? `\n相近领域：${nearby}——若其实属于它们，用 evergreen_merge_domains 合并。` : '')
         + overlayNote(result.overlay)
     },
-  }), { when }))
+  }))
 
-  ctx.effect(() => ctx.tools.register(defineTool({
+  gated.register(defineTool({
     name: 'evergreen_domains',
     description: '列出当前工作区已开的所有领域：名字 + 覆盖的路径。',
     parameters: {},
@@ -289,9 +291,9 @@ export function registerTools(ctx: Context): void {
       const lines = domains.map(domain => `- 「${domain.name}」：${domain.paths.join('、')}`)
       return `${domains.length} 个领域\n${lines.join('\n')}\n\n文档根：.dsh-evergreen/docs（新文档建议放这里；旧路径保持原样）`
     },
-  }), { when }))
+  }))
 
-  ctx.effect(() => ctx.tools.register(defineTool({
+  gated.register(defineTool({
     name: 'evergreen_merge_domains',
     description:
       '把一个或多个领域合并进目标领域：路径取并集，历史追加进目标后归档，重建清单。'
@@ -317,9 +319,9 @@ export function registerTools(ctx: Context): void {
         + (archived.length > 0 ? `历史已归档：${archived}。` : '')
         + overlayNote(result.overlay)
     },
-  }), { when }))
+  }))
 
-  ctx.effect(() => ctx.tools.register(defineTool({
+  gated.register(defineTool({
     name: 'evergreen_split_domain',
     description:
       '把一个领域拆成多个：每个旧路径必须且只能分给一个部分；每个部分还可以顺带并入'
@@ -358,9 +360,9 @@ export function registerTools(ctx: Context): void {
         + (archived.length > 0 ? `原历史归档在 ${archived}。` : '')
         + overlayNote(result.overlay)
     },
-  }), { when }))
+  }))
 
-  ctx.effect(() => ctx.tools.register(defineTool({
+  gated.register(defineTool({
     name: 'evergreen_rename_domain',
     description: '重命名领域：注册表与历史文件一起改名，覆盖的路径不变。',
     parameters: {
@@ -379,9 +381,9 @@ export function registerTools(ctx: Context): void {
         + (archived ? `旧历史归档在 ${archived}。` : '')
         + overlayNote(result.overlay)
     },
-  }), { when }))
+  }))
 
-  ctx.effect(() => ctx.tools.register(defineTool({
+  gated.register(defineTool({
     name: 'evergreen_remove_domain',
     description:
       '从注册表移除一个领域：文档原地保留（不再被该领域覆盖），历史移入 archive。'
@@ -399,9 +401,9 @@ export function registerTools(ctx: Context): void {
         + (archived ? `历史归档在 ${archived}。` : '')
         + overlayNote(result.overlay)
     },
-  }), { when }))
+  }))
 
-  ctx.effect(() => ctx.tools.register(defineTool({
+  gated.register(defineTool({
     name: 'evergreen_index',
     description: '重建 AGENTS.local.md：按领域汇总覆盖路径与文档数，交给 DSH 自动注入。不再生成 index.md。',
     parameters: {},
@@ -423,9 +425,9 @@ export function registerTools(ctx: Context): void {
               : 'AGENTS.local.md 未生成（当前没有领域）。'
       return `清单已重建：${domains.length} 个领域、${index.docCount} 篇文档 → AGENTS.local.md；${status}`
     },
-  }), { when }))
+  }))
 
-  ctx.effect(() => ctx.tools.register(defineTool({
+  gated.register(defineTool({
     name: 'evergreen_proposals',
     description: '列出写入提案：没有被任何领域覆盖、或落在指令层的写入会先存成提案。',
     parameters: {
@@ -445,9 +447,9 @@ export function registerTools(ctx: Context): void {
         `- ${record.id} · ${record.status} · ${record.target} · ${record.tool}\n  原因：${record.reason}`)
       return `${shown.length} 个提案（共 ${all.length} 个）\n${lines.join('\n')}`
     },
-  }), { when }))
+  }))
 
-  ctx.effect(() => ctx.tools.register(defineTool({
+  gated.register(defineTool({
     name: 'evergreen_apply_proposal',
     description:
       '应用一个 pending 提案：把当时被拦截的写入真正落盘。目标仍未被领域覆盖时默认拒绝，'
@@ -470,9 +472,9 @@ export function registerTools(ctx: Context): void {
       const result = await applyProposal(ws, args.id)
       return result.ok ? `已应用 ${args.id} → ${result.target}` : `应用失败：${result.error}`
     },
-  }), { when }))
+  }))
 
-  ctx.effect(() => ctx.tools.register(defineTool({
+  gated.register(defineTool({
     name: 'evergreen_history',
     description: '给某个领域的只追加历史写一条说明（为什么改、旧值是什么）。',
     parameters: {
@@ -487,8 +489,10 @@ export function registerTools(ctx: Context): void {
       await appendHistoryNote(ws, args.domain, args.note)
       return `已记录到领域「${args.domain}」的历史`
     },
-  }), { when }))
+  }))
 
-  ctx.inject(['schedule'], (scoped) => registerDreamTool(scoped))
-  ctx.inject(['agentTeams'], (scoped) => registerTeamsTool(scoped))
+  ctx.inject(['schedule'], (scoped) => registerDreamTool(scoped, gated))
+  ctx.inject(['agentTeams'], (scoped) => registerTeamsTool(scoped, gated))
+
+  gated.mount()
 }

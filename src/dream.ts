@@ -13,7 +13,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-schedule'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { setDreamToggle } from './activate.js'
-import { enabledForAgent, isWorkspaceEnabled } from './enabled.js'
+import type { GatedToolRegistry } from './gated.js'
+import { isWorkspaceEnabled } from './enabled.js'
 import { writeIntentOf } from './gate.js'
 import { DREAMS_FILE, dreamDue, formatDreamDue, formatWorkList } from './dream-due.js'
 import { beginDreamRun, finishDreamRun, recentPending } from './ledger.js'
@@ -354,14 +355,13 @@ async function describeActivity(ws: string, recordValue: DreamRecord): Promise<s
 }
 
 /** Register `evergreen_dream`, `evergreen_dream_check`, and the activity detector. */
-export function registerDreamTool(ctx: Context): void {
-  const when = ({ agent }: { agent: unknown }) => enabledForAgent(agent)
+export function registerDreamTool(ctx: Context, gated: GatedToolRegistry): void {
   const schedule = () => ctx.schedule as unknown as DreamSchedule
   // The resident `evergreen_activate` needs to pause and resume this task but has no scope of its
   // own, so the only place that knows how hands itself over here.
   setDreamToggle((target, active) => setDreamTaskActive(ctx, target, active))
 
-  ctx.effect(() => ctx.tools.register(defineTool({
+  gated.register(defineTool({
     name: 'evergreen_dream',
     description:
       '安排梦周期。一个工作区只有一条梦任务、一条专用会话（首次触发时创建，之后每次都在同一条里继续），'
@@ -422,9 +422,9 @@ export function registerDreamTool(ctx: Context): void {
         return `梦未排程：${(error as Error).message}。这个 Host 需要能够创建会话（通常只有 Web 宿主可以）。`
       }
     },
-  }), { when }))
+  }))
 
-  ctx.effect(() => ctx.tools.register(defineTool({
+  gated.register(defineTool({
     name: 'evergreen_dream_check',
     description:
       '问一次「现在该不该整理」（phase 默认 ask：只读，不写任何东西）。判断只来自确定性事实：DSH 的 '
@@ -478,7 +478,7 @@ export function registerDreamTool(ctx: Context): void {
       }
       return lines.join('\n')
     },
-  }), { when }))
+  }))
 
   // The detector: a write that succeeded in an opted-in workspace may be worth consolidating. Fire-and-forget —
   // this must never block or fail the write it is watching.
