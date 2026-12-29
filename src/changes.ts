@@ -17,6 +17,7 @@ import type {} from '@deepseek-ai/dsh-session'
 import { isWorkspaceEnabled } from './enabled.js'
 import { displayPath, isInside, memoryDir } from './paths.js'
 import { atomicWrite, domainForPath, readDomains } from './store.js'
+import { isLocalExecution, stateRootOf } from './workspace.js'
 
 export const CHANGES_FILE = 'changes.jsonl'
 
@@ -213,8 +214,8 @@ async function captureTurn(
 export function installChangeRecorder(ctx: Context): void {
   ctx.effect(() => ctx.on('session/event', (session, event) => {
     if ((event as { type: string }).type !== 'workspace/changes') return
-    const ws = session?.header?.cwd
-    if (typeof ws !== 'string' || ws.length === 0) return
+    if (!isLocalExecution(ctx, { session })) return
+    const ws = stateRootOf(ctx, { session })
     if (!isWorkspaceEnabled(ws)) return
     const service = serviceOf(ctx)
     if (service === undefined) return

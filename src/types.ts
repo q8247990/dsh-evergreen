@@ -14,9 +14,11 @@ export interface DomainRecord {
 
 /** One write captured for human review instead of being executed. */
 export interface ProposalRecord {
+  /** Format version of this proposal file. Older files have no field and are read as version 1. */
+  version?: 1
   id: string
   createdAt: string
-  /** Tool whose call was intercepted (write / edit / apply_patch). */
+  /** Tool whose call was intercepted (write / edit / apply_patch / str_replace_editor / a future fs tool). */
   tool: string
   /** Workspace-relative target path. */
   target: string
@@ -24,6 +26,12 @@ export interface ProposalRecord {
   status: 'pending' | 'applied'
   /** Original tool arguments, enough to replay the write. */
   args: Record<string, unknown>
+  /** The target as it was when the proposal was written; a replay refuses a changed target. */
+  targetState?: {
+    exists: boolean
+    mtimeMs?: number
+    size?: number
+  }
   appliedAt?: string
 }
 

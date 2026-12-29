@@ -23,21 +23,17 @@ import { overlayNote, rebuildIndex } from './index-gen.js'
 import { mergeDomains, openDomain, removeDomain, renameDomain, splitDomain } from './lifecycle.js'
 import { domainForPath, readDomains } from './store.js'
 import { registerTeamsTool } from './teams.js'
+import { stateRootOf, workingDirectoryOf } from './workspace.js'
 
 /** Workspace-relative, normalized path, or undefined when it escapes the workspace. */
-function normalizeRel(ws: string, input: string): string | undefined {
-  const abs = path.resolve(ws, input)
+function normalizeRel(ws: string, base: string, input: string): string | undefined {
+  const abs = path.resolve(base, input)
   if (!isInside(ws, abs) || abs === path.resolve(ws)) return undefined
   return displayPath(ws, abs)
 }
 
 function text(value: string) {
   return [{ type: 'text' as const, text: value }]
-}
-
-function readAgentWorkspace(exec: any): string {
-  const cwd = exec?.agent?.session?.header?.cwd
-  return typeof cwd === 'string' && cwd.length > 0 ? cwd : process.cwd()
 }
 
 /** A name is the semantic handle: require something a model could match on. */
@@ -79,20 +75,43 @@ async function countAreaDocs(ws: string, domains: { paths: string[] }[]): Promis
 }
 
 /** Whether this workspace has a dream task on record — and one honest line about it. */
-async function dreamTaskNote(ws: string): Promise<{ armed: boolean; note: string }> {
+async function dreamTaskNote(ctx: Context, ws: string): Promise<{ armed: boolean; note: string }> {
+  let taskId: string | undefined
   try {
     const raw = JSON.parse(await fs.readFile(path.join(memoryDir(ws), 'dream.json'), 'utf8')) as { taskId?: string }
-    if (typeof raw?.taskId === 'string' && raw.taskId.length > 0) {
-      return { armed: true, note: '已排（本工作区就这一条：活动触发 + 兜底周期）' }
-    }
-    return { armed: true, note: '已排（旧记录里没留任务 id）' }
+    if (typeof raw?.taskId === 'string' && raw.taskId.length > 0) taskId = raw.taskId
+    else return { armed: true, note: '已排（旧记录里没留任务 id）' }
   } catch {
     return { armed: false, note: '未排' }
+  }
+
+  // The task id lives in the repository, the task itself lives in this Host's Schedule store.
+  // Do not report "armed" after a clone, a move, or a reinstall when the task is not there.
+  let schedule: any
+  try {
+    schedule = (ctx as any).get?.('schedule')
+  } catch {
+    schedule = undefined
+  }
+  if (!schedule || typeof schedule.view !== 'function') {
+    return { armed: true, note: '已排（当前 Host 没有 Schedule 服务，无法核对）' }
+  }
+  try {
+    const viewed = await schedule.view({ id: taskId })
+    if (viewed && typeof viewed === 'object' && 'code' in viewed) {
+      return {
+        armed: false,
+        note: `记录里的整理任务已不在（${String((viewed as { code?: unknown }).code)}）；要恢复请重新调用 evergreen_dream`,
+      }
+    }
+    return { armed: true, note: '已排（本工作区就这一条：活动触发 + 兜底周期）' }
+  } catch {
+    return { armed: true, note: '已排（当前无法核对任务）' }
   }
 }
 
 /** What the two resident tools say about a workspace. Never writes anything. */
-async function describeScope(ws: string): Promise<string> {
+async function describeScope(ctx: Context, ws: string): Promise<string> {
   const record = readActivation(ws)
   const domains = await readDomains(ws)
   const pending = (await listProposals(ws)).filter(item => item.status === 'pending').length
@@ -102,7 +121,7 @@ async function describeScope(ws: string): Promise<string> {
   const pendingNote = pending > 0 ? `待审提案 ${String(pending)} 条（evergreen_proposals）。` : ''
 
   if (record?.enabled === false) {
-    const dream = await dreamTaskNote(ws)
+    const dream = await dreamTaskNote(ctx, ws)
     const parkedLine = await fs.stat(path.join(memoryDir(ws), PARKED_OVERLAY))
       .then(() => `生成的 AGENTS.local.md 收在 .dsh-evergreen/${PARKED_OVERLAY}，接回来会自动放回。`)
       .catch(() => '')
@@ -110,13 +129,13 @@ async function describeScope(ws: string): Promise<string> {
       `本工作区已停用（${record.at || '时间未记录'}${record.note ? `：${record.note}` : ''}）。`,
       `知识一个都没动：${areaNote}${pendingNote}`,
       ...(parkedLine.length > 0 ? [parkedLine] : []),
-      `整理任务：${dream.armed ? '已暂停，接回来会自动恢复。' : '这里本来就没排过。'}`,
+      `整理任务：${dream.armed ? '已暂停，接回来会自动恢复。' : dream.note}`,
       '要接回来说一句：「这个项目接回来」。',
     ].join('\n')
   }
 
   if (record?.enabled === true) {
-    const dream = await dreamTaskNote(ws)
+    const dream = await dreamTaskNote(ctx, ws)
     return [
       `本工作区已接入${record.note ? `（${record.note}）` : ''}。`,
       areaNote + pendingNote,
@@ -156,7 +175,7 @@ export function registerTools(ctx: Context): void {
     parameters: {},
     output: { schema: { type: 'string' }, render: (_args, value) => text(value) },
     async execute(_args, exec) {
-      return describeScope(readAgentWorkspace(exec))
+      return describeScope(ctx, stateRootOf(ctx, exec))
     },
   })))
 
@@ -174,7 +193,7 @@ export function registerTools(ctx: Context): void {
     },
     output: { schema: { type: 'string' }, render: (_args, value) => text(value) },
     async execute(args, exec) {
-      const ws = readAgentWorkspace(exec)
+      const ws = stateRootOf(ctx, exec)
       const wasEnabled = readActivation(ws)?.enabled === true
       let record, landed
       try {
@@ -244,17 +263,17 @@ export function registerTools(ctx: Context): void {
         type: 'array',
         required: true,
         items: { type: 'string' },
-        description: '要覆盖的路径（工作区相对），文件或目录均可；新文档建议放在 .dsh-evergreen/docs/ 下',
+        description: '要覆盖的路径（相对当前工作目录或绝对路径，必须位于工作区内），文件或目录均可；新文档建议放在 .dsh-evergreen/docs/ 下',
       },
     },
     output: { schema: { type: 'string' }, render: (_args, value) => text(value) },
     async execute(args, exec) {
-      const ws = readAgentWorkspace(exec)
+      const ws = stateRootOf(ctx, exec)
       const name = cleanName(args.name)
       if (!name) return '领域名字不能为空、不能超过 80 字符、不能含控制字符。'
       const paths: string[] = []
       for (const input of args.paths) {
-        const rel = normalizeRel(ws, input)
+        const rel = normalizeRel(ws, workingDirectoryOf(ctx, exec), input)
         if (!rel) return `路径必须位于工作区内且不能是工作区根：${input}`
         if (!paths.includes(rel)) paths.push(rel)
       }
@@ -285,7 +304,7 @@ export function registerTools(ctx: Context): void {
     output: { schema: { type: 'string' }, render: (_args, value) => text(value) },
     isConcurrencySafe: () => true,
     async execute(_args, exec) {
-      const ws = readAgentWorkspace(exec)
+      const ws = stateRootOf(ctx, exec)
       const domains = await readDomains(ws)
       if (domains.length === 0) return `工作区 ${ws} 还没有领域（evergreen_open_domain）；新文档放在 .dsh-evergreen/docs/ 下。`
       const lines = domains.map(domain => `- 「${domain.name}」：${domain.paths.join('、')}`)
@@ -309,7 +328,7 @@ export function registerTools(ctx: Context): void {
     },
     output: { schema: { type: 'string' }, render: (_args, value) => text(value) },
     async execute(args, exec) {
-      const ws = readAgentWorkspace(exec)
+      const ws = stateRootOf(ctx, exec)
       if (args.from.includes(args.into)) return 'from 不能包含 into。'
       const result = await mergeDomains(ws, args.into, args.from)
       if (!result.ok || !result.record) return `合并失败：${result.error}`
@@ -350,7 +369,7 @@ export function registerTools(ctx: Context): void {
     },
     output: { schema: { type: 'string' }, render: (_args, value) => text(value) },
     async execute(args, exec) {
-      const ws = readAgentWorkspace(exec)
+      const ws = stateRootOf(ctx, exec)
       const result = await splitDomain(ws, args.name, args.parts)
       if (!result.ok || !result.parts) return `拆分失败：${result.error}`
       const archived = result.archivedHistory ? displayPath(ws, result.archivedHistory) : ''
@@ -371,7 +390,7 @@ export function registerTools(ctx: Context): void {
     },
     output: { schema: { type: 'string' }, render: (_args, value) => text(value) },
     async execute(args, exec) {
-      const ws = readAgentWorkspace(exec)
+      const ws = stateRootOf(ctx, exec)
       const to = cleanName(args.to)
       if (!to) return '新名字不能为空、不能超过 80 字符、不能含控制字符。'
       const result = await renameDomain(ws, args.from, to)
@@ -393,7 +412,7 @@ export function registerTools(ctx: Context): void {
     },
     output: { schema: { type: 'string' }, render: (_args, value) => text(value) },
     async execute(args, exec) {
-      const ws = readAgentWorkspace(exec)
+      const ws = stateRootOf(ctx, exec)
       const result = await removeDomain(ws, args.name)
       if (!result.ok || !result.record) return `移除失败：${result.error}`
       const archived = result.archivedHistory ? displayPath(ws, result.archivedHistory) : ''
@@ -410,7 +429,7 @@ export function registerTools(ctx: Context): void {
     output: { schema: { type: 'string' }, render: (_args, value) => text(value) },
     isConcurrencySafe: () => true,
     async execute(_args, exec) {
-      const ws = readAgentWorkspace(exec)
+      const ws = stateRootOf(ctx, exec)
       const domains = await readDomains(ws)
       const index = await rebuildIndex(ws, domains)
       const overlay = index.overlay
@@ -436,7 +455,7 @@ export function registerTools(ctx: Context): void {
     output: { schema: { type: 'string' }, render: (_args, value) => text(value) },
     isConcurrencySafe: () => true,
     async execute(args, exec) {
-      const ws = readAgentWorkspace(exec)
+      const ws = stateRootOf(ctx, exec)
       const all = await listProposals(ws)
       const status = args.status ?? 'pending'
       const shown = status === 'all' ? all : all.filter(record => record.status === status)
@@ -460,7 +479,7 @@ export function registerTools(ctx: Context): void {
     },
     output: { schema: { type: 'string' }, render: (_args, value) => text(value) },
     async execute(args, exec) {
-      const ws = readAgentWorkspace(exec)
+      const ws = stateRootOf(ctx, exec)
       const domains = await readDomains(ws)
       const record = await readProposal(ws, args.id)
       if (!record) return `没有提案 ${args.id}（见 ${displayPath(ws, proposalsDir(ws))}）`
@@ -483,7 +502,7 @@ export function registerTools(ctx: Context): void {
     },
     output: { schema: { type: 'string' }, render: (_args, value) => text(value) },
     async execute(args, exec) {
-      const ws = readAgentWorkspace(exec)
+      const ws = stateRootOf(ctx, exec)
       const domains = await readDomains(ws)
       if (!domains.some(domain => domain.name === args.domain)) return `没有领域「${args.domain}」`
       await appendHistoryNote(ws, args.domain, args.note)

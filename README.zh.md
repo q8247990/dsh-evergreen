@@ -30,7 +30,8 @@ session** 负责合并/拆分区域、归档过期条目、重建清单。
 
 ## 安装
 
-要求 DSH **0.3.0-rc.1 或更新**，Node ≥ 20。市场会按 `engines.dsh` 过滤，不兼容的宿主不会列出该版本。
+要求 DSH **0.3.0-rc.1 或更新**，Node `^24.22.3 || >=26.13.1`（与 DSH 自身的 Node 要求一致）。
+市场会按 `engines.dsh` 过滤，不兼容的宿主不会列出该版本。
 
 ```bash
 # 市场：插件 → 实验性插件 → 自定义插件索引 → 添加索引源 → 发现 → 安装
@@ -39,7 +40,7 @@ dsh plugin --profile web add dsh-evergreen
 ```
 
 刚发版时装不到最新版本：`dsh plugin add` 走 pnpm，会跳过发布不满 24 小时的版本。这时写明确版本号，
-例如 `dsh-evergreen@0.2.0`。
+例如 `dsh-evergreen@0.2.2`。
 
 「发现」标签页用的索引源：`https://q8247990.github.io/dsh-evergreen/index.json`
 （插件 → 实验性插件 → 自定义插件索引 → 添加索引源）。
@@ -83,6 +84,11 @@ dsh --profile web plugin why dsh-evergreen             # 看它是被哪一层�
 - `.dsh-evergreen/history/部署手册.md` 在每次领域内写入成功后多一行。
 
 ## 工作方式
+
+**状态放在哪。** 在 DSH 0.4 上，状态根是 Session 所属 workspace 的默认环境主目录，所以同一
+workspace 的所有 Session 共用一份 `.dsh-evergreen/`。没有 workspace 注册表时，退回 Session 最初的
+项目目录。工具里的相对路径始终按 Session **当前**的工作目录解析，而不是最初目录；如果旧版曾在
+某个 Session 的子目录里留下状态目录，第一次看到时会整体搬到 workspace 主目录。
 
 ### 分层
 
@@ -315,6 +321,8 @@ Team 任务的写权（writeScopes）是建议性的。dsh-evergreen 读取它�
 ## 边界
 
 - **协作层，不是安全边界。** `bash` 和手工编辑绕过检查，任何会话都能开区域。
+- **只管本机执行宿主。** 写入口和新鲜度校验读写的是这台机器。工具调用目标改成其他执行主机的
+  Session，在那里只剩两个常驻工具；它的远端文件不跟踪、不治理。
 - **只在已接入的工作区内。** 没接入的地方不记、不拦、不落盘；只读工作区无法接入。
 - **只在工作区内。** 工作区外的路径不受管。
 - **文档即事实源。** 知识在领域文档里，session 日志是审计线索；新事实替换旧事实，历史保留时间。

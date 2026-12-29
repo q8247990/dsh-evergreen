@@ -36,7 +36,8 @@ set `gateEnabled: false`.
 
 ## Install
 
-Requires DSH **0.3.0-rc.1 or newer** and Node ≥ 20. The marketplace filters by
+Requires DSH **0.3.0-rc.1 or newer** and Node `^24.22.3 || >=26.13.1` (the same Node range DSH
+itself requires). The marketplace filters by
 `engines.dsh`, so an incompatible Host never offers the version.
 
 ```bash
@@ -45,7 +46,7 @@ Requires DSH **0.3.0-rc.1 or newer** and Node ≥ 20. The marketplace filters by
 dsh plugin --profile web add dsh-evergreen
 ```
 
-Right after a release, pin the version (`dsh-evergreen@0.2.0`): `dsh plugin add` resolves
+Right after a release, pin the version (`dsh-evergreen@0.2.2`): `dsh plugin add` resolves
 through pnpm, which skips versions published less than 24 hours ago.
 
 Index source for the Discover tab:
@@ -99,6 +100,13 @@ What follows from opening an area:
 - `.dsh-evergreen/history/Runbooks.md` gains one line per covered write.
 
 ## How it works
+
+**Where state lives.** On DSH 0.4 the state root is the default environment's main directory of the
+DSH workspace the Session belongs to, so every Session in that workspace shares one
+`.dsh-evergreen/`. Without the workspace registry it falls back to the Session's original project
+directory. Relative file-tool paths always resolve against the Session's *current* working
+directory, not the original one; a legacy state directory found under an older Session's
+subdirectory is moved once into the workspace main directory when first seen.
 
 ### Layers
 
@@ -377,6 +385,9 @@ Design record and acceptance checklist: [docs/SCOPE.md](docs/SCOPE.md).
 
 - **Cooperation layer, not a security boundary.** `bash` and hand edits bypass the check, and any
   session may open an area.
+- **Local execution hosts only.** The gate and freshness tracking read and write this machine. A
+  Session whose tool calls target another execution host keeps only the two resident tools there;
+  its remote files are not tracked or governed.
 - **Activated workspaces only.** Nothing is recorded, gated, or written in a workspace that was not
   activated there; a read-only workspace cannot be activated.
 - **Workspace only.** Paths outside it are not governed.

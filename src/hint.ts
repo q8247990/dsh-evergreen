@@ -85,8 +85,11 @@ export async function takeHint(session: object, ws: string): Promise<string | un
   return formatHint(changes.slice(0, 3), total)
 }
 
-/** Resolve a tool-supplied target against the workspace; undefined outside it. */
-export function absoluteTarget(ws: string, target: string): string | undefined {
-  const abs = path.resolve(ws, target)
+/**
+ * Resolve a tool-supplied target against the Session's current working directory, but only keep
+ * it when it lands inside the workspace's state root. `base` defaults to `ws` for older callers.
+ */
+export function absoluteTarget(ws: string, target: string, base: string = ws): string | undefined {
+  const abs = path.resolve(base, target)
   return isInside(ws, abs) ? abs : undefined
 }

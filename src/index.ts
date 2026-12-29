@@ -12,7 +12,7 @@ import type { EvergreenConfig, EvergreenConfigInput } from './types.js'
 export const name = 'dsh-evergreen'
 
 /** Host services this plugin consumes; dreams and teams mount when their services exist. */
-export const inject = ['tools']
+export const inject = ['tools', 'agents']
 
 export const Config = z.object({
   hintEnabled: z.boolean().default(true).description('读前新鲜度提示'),

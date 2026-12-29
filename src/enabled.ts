@@ -11,18 +11,14 @@ import {
   resolveWorkspaceActivation,
   workspaceEnabled,
 } from './activate.js'
+import { isLocalExecution, stateRootOf } from './workspace.js'
 
 export { readActivation, resolveWorkspaceActivation, workspaceEnabled }
 export type { ActivationRecord } from './activate.js'
 
-/**
- * The workspace a plugin condition runs for. Tool `when` conditions and hooks
- * both resolve the session's cwd; a session without one falls back to the
- * process cwd, which is the same fallback the rest of the plugin uses.
- */
-export function workspacePathOfAgent(agent: any): string {
-  const cwd = agent?.session?.header?.cwd
-  return typeof cwd === 'string' && cwd.length > 0 ? cwd : process.cwd()
+/** The workspace's shared state root for one Agent. */
+export function stateRootForAgent(ctx: any, agent: any): string {
+  return stateRootOf(ctx, { agent })
 }
 
 /** Whether this plugin acts in one workspace: it was activated there, and not deactivated since. */
@@ -31,6 +27,6 @@ export function isWorkspaceEnabled(workspace: string): boolean {
 }
 
 /** Convenience condition for tool registration and hooks driven by an Agent. */
-export function enabledForAgent(agent: any): boolean {
-  return isWorkspaceEnabled(workspacePathOfAgent(agent))
+export function enabledForAgent(ctx: any, agent: any): boolean {
+  return isLocalExecution(ctx, { agent }) && isWorkspaceEnabled(stateRootForAgent(ctx, agent))
 }

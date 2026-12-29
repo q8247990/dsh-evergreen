@@ -39,6 +39,13 @@ export function writeIntentOf(name: string, args: unknown): WriteIntent | undefi
     if (typeof target !== 'string' || target.length === 0) return undefined
     return { tool: name, targets: [target], args: record }
   }
+  if (name === 'str_replace_editor') {
+    const command = record.command
+    if (command !== 'create' && command !== 'str_replace' && command !== 'insert') return undefined
+    const target = record.path
+    if (typeof target !== 'string' || target.length === 0) return undefined
+    return { tool: name, targets: [target], args: record }
+  }
   if (name === 'apply_patch') {
     const targets = patchTargets(record.input)
     if (targets.length === 0) return undefined
@@ -51,6 +58,8 @@ export interface GateInput {
   ws: string
   domains: DomainRecord[]
   targets: string[]
+  /** Where relative targets resolve. Defaults to the state root for older callers. */
+  base?: string
   /** Absolute path → description of a Team task that claims it. */
   claims?: ReadonlyMap<string, string>
 }
@@ -80,10 +89,11 @@ export function isInstructions(abs: string): boolean {
  */
 export function evaluateGate(input: GateInput): GateOutcome {
   const { ws, domains, targets, claims } = input
+  const base = input.base ?? ws
   const reasons: string[] = []
   const outOfScope: string[] = []
   for (const target of targets) {
-    const abs = path.resolve(ws, target)
+    const abs = path.resolve(base, target)
     if (!isInside(ws, abs)) continue
     if (memoryExempt(ws, abs)) continue
     const rel = displayPath(ws, abs)

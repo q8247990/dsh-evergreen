@@ -33,6 +33,8 @@ export const MIGRATION_NOTE = '从旧版配置自动迁移（这里本来就在�
 
 /** `enabled` is the whole decision; `at`/`note` are for the human reading the file. */
 export interface ActivationRecord {
+  /** State-file format version. Files written before this field existed are read as version 1. */
+  version?: 1
   enabled: boolean
   at: string
   note?: string
@@ -135,6 +137,7 @@ function parseRecord(raw: string): ActivationRecord | undefined {
     const value = JSON.parse(raw) as Partial<ActivationRecord>
     if (typeof value?.enabled !== 'boolean') return undefined
     return {
+      version: 1,
       enabled: value.enabled,
       at: typeof value.at === 'string' ? value.at : '',
       ...(typeof value.note === 'string' && value.note.trim().length > 0 ? { note: value.note.trim() } : {}),
@@ -263,6 +266,7 @@ export async function writeActivation(
 ): Promise<{ record: ActivationRecord; landed: boolean }> {
   const ws = path.resolve(workspace)
   const record: ActivationRecord = {
+    version: 1,
     enabled,
     at: localIso(),
     ...(typeof note === 'string' && note.trim().length > 0 ? { note: note.trim() } : {}),

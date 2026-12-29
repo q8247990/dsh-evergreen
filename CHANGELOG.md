@@ -40,14 +40,38 @@ All notable changes to `dsh-evergreen`.
   list is applied when an Agent is created, whenever the activation record changes, and once at load.
   This is why the release is a minor and not a patch — **0.2.2 requires DSH 0.3.0-rc.1 or newer**,
   stated as `engines.dsh: ">=0.3.0-rc.1"` and matching the `@deepseek-ai/dsh*` peer ranges.
+- **DSH 0.4 workspace identity and working-directory semantics are now explicit.** The state root
+  follows the DSH workspace's default environment (falling back to the Session header cwd when no
+  workspace registry exists), while relative file paths resolve against the Session's effective
+  working directory. A 0.4 dream target now names its workspace with `create.workspaceId`; a legacy
+  not-yet-delivered `create.cwd` target is rewritten, and an already-created ungrouped dream Session
+  is attached when possible. A workspace's Sessions now share one `.dsh-evergreen/` even when their
+  original project directories differ.
+- **Tool interception no longer depends only on tool names.** `str_replace_editor` is recognized and
+  replayable, and tools the name gate does not know are caught through `fs/write-intent`,
+  `fs/edit-intent`, and `fs/delete-intent` before they mutate an uncovered path.
+- **Tools registered after load reach live Agents.** `evergreen_dream` and `evergreen_teams` are
+  mounted from optional service injections; a successful registration now revalidates the per-Agent
+  visible list, and disposal removes the name again.
+- **Proposal replay is guarded against stale and ambiguous targets.** A proposal records the target
+  state it was written against, refuses a changed target, and an `edit` replay now requires a unique
+  match unless `replace_all` was requested. `str_replace_editor` proposals replay `create`,
+  `str_replace`, and `insert`.
+- The package manifest now exposes `types`, declares `dsh.manifestVersion`, lists
+  `@deepseek-ai/dsh-agent` as a peer, and uses DSH's Node range. `locale/*.json` carries localized
+  `meta.title` and `meta.description` for the Plugins page.
+- **Upgrade checks are enforced.** `pnpm test` now builds first, CI runs the suite against both
+  DSH 0.3.0-rc.1 and 0.4.0-rc.1, and `release:check` validates `market/index.json` with
+  `@deepseek-ai/dsh-plugin-market-index` before looking at the cross-file rules.
 
 ### Deprecated
 
-- `dsh-evergreen@0.1.0`, `0.1.1`, and `0.2.0` are deprecated on the registry: on DSH 0.3+ those
-  builds silently lose the tool-list gating described just above, which is the one behaviour the
-  0.2.x line exists to provide. They are still installable and they still work correctly on hosts
-  older than 0.3, so the market index keeps listing them with the ranges their own packages declare —
-  deprecation is a warning, not a block, and 0.2.x hosts have no newer option.
+- `dsh-evergreen@0.1.0`, `0.1.1`, and `0.2.0` should be marked deprecated on npm: on DSH 0.3+ those
+  builds silently lose the tool-list gating described just above. Marking them deprecated is a
+  separate authenticated registry operation and has **not** been applied yet (as of 2026-12-29); the
+  exact commands are in [docs/PUBLISH.md](docs/PUBLISH.md). They remain installable and still work on
+  hosts older than 0.3, so the market index keeps listing them with the ranges their own packages
+  declare.
 
 ### Removed
 

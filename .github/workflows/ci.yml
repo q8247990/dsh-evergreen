@@ -1,0 +1,53 @@
+name: ci
+
+on:
+  push:
+    branches: ['main']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: DSH ${{ matrix.dsh }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        dsh: ['0.4.0-rc.1', '0.3.0-rc.1']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.23.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # Keep the 0.4 checkout declared in package.json as the development baseline. The
+      # compatibility job swaps only the harness packages the plugin shares with the Host, so
+      # the same source, types, and tests run against the oldest supported DSH line.
+      - name: Use DSH 0.3 packages
+        if: matrix.dsh != '0.4.0-rc.1'
+        run: >-
+          pnpm add -D
+          @deepseek-ai/cordis@4.2.0
+          @deepseek-ai/dsh-agent@${{ matrix.dsh }}
+          @deepseek-ai/dsh-agent-team@${{ matrix.dsh }}
+          @deepseek-ai/dsh-llm@${{ matrix.dsh }}
+          @deepseek-ai/dsh-schedule@${{ matrix.dsh }}
+          @deepseek-ai/dsh-session@${{ matrix.dsh }}
+          @deepseek-ai/dsh-tools@${{ matrix.dsh }}
+          @deepseek-ai/schemastery@3.20.0
+
+      - run: pnpm check
+      - run: pnpm test
+      - if: matrix.dsh == '0.4.0-rc.1'
+        run: pnpm release:check

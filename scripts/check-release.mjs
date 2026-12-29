@@ -12,6 +12,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseMarketIndex } from '@deepseek-ai/dsh-plugin-market-index'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const verify = process.argv.includes('--verify')
@@ -38,6 +39,14 @@ const pkg = json('package.json')
 if (!pkg) finish()
 
 const market = json('market/index.json')
+if (market) {
+  try {
+    parseMarketIndex(market, 'https://q8247990.github.io/dsh-evergreen/index.json')
+    ok('market/index.json passes @deepseek-ai/dsh-plugin-market-index')
+  } catch (error) {
+    err(`market/index.json does not pass the DSH index validator: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
 const files = Array.isArray(pkg.files) ? pkg.files.map((f) => String(f).replace(/^\.\//, '').replace(/\/$/, '')) : []
 
 // A whitelist entry covers itself and everything below it, like npm does.
@@ -117,7 +126,8 @@ if (covered('docs')) err('package.json "files" ships docs/ — maintainer docs m
 if (existsSync(join(root, 'lib'))) ok('lib/ is built')
 else warn('lib/ is missing: run `pnpm build` (prepack does it for publish, but tests need it)')
 for (const entry of ['main', 'exports']) {
-  const value = entry === 'main' ? pkg.main : pkg.exports?.['.']
+  let value = entry === 'main' ? pkg.main : pkg.exports?.['.']
+  if (value && typeof value === 'object') value = value.default ?? value.types ?? value.import
   const rel = typeof value === 'string' ? value.replace(/^\.\//, '') : undefined
   if (!rel) err(`package.json ${entry} is missing`)
   else if (!existsSync(join(root, rel))) err(`package.json ${entry} points at a missing file: ${rel}`)

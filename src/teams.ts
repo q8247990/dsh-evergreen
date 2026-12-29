@@ -8,6 +8,7 @@ import type { GatedToolRegistry } from './gated.js'
 import { isWithin } from './paths.js'
 import { domainForPath, readDomains } from './store.js'
 import type { DomainRecord } from './types.js'
+import { stateRootOf } from './workspace.js'
 
 interface TeamTask {
   id: string
@@ -36,13 +37,14 @@ export function teamClaims(
   agent: any,
   ws: string,
   targets: string[],
+  base: string = ws,
 ): Map<string, string> {
   const claims = new Map<string, string>()
   const tasks = listTasks(ctx, agent)
   if (!tasks) return claims
   const selfId = agent?.session?.header?.id
   for (const target of targets) {
-    const abs = path.resolve(ws, target)
+    const abs = path.resolve(base, target)
     for (const task of tasks) {
       if (task.status !== 'pending' && task.status !== 'in_progress') continue
       if (!task.ownerId || task.ownerId === selfId) continue
@@ -91,7 +93,7 @@ export function registerTeamsTool(ctx: Context, gated: GatedToolRegistry): void 
       if (!tasks) return '当前会话不在 Team 根下，或 Team 服务不可用。'
       const filtered = args.taskId ? tasks.filter(task => task.id === args.taskId) : tasks
       if (filtered.length === 0) return args.taskId ? `没有任务 ${args.taskId}。` : '当前 Team 还没有任务。'
-      const ws = agent.session.header.cwd ?? process.cwd()
+      const ws = stateRootOf(ctx, exec)
       const domains = await readDomains(ws)
       let misaligned = 0
       const lines: string[] = []

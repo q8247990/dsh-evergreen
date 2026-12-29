@@ -1,5 +1,7 @@
 {
   "meta": {
+    "title": "Evergreen",
+    "description": "Shared workspace context and project memory: knowledge registered by topic in Markdown, AI writes outside a topic reviewed first, changes logged, duplicates tidied up on activity.",
     "detail": "MARKET.md"
   }
 }

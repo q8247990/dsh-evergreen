@@ -4,8 +4,12 @@
   "description": "Shared workspace context and project memory for every session in one DeepSeek Harness workspace — register knowledge by topic in plain Markdown, AI writes outside a topic become proposals you approve, changes leave a one-line timeline, and a tidy-up that wakes on activity merges duplicates and archives stale parts. · 让同一个工作区里的每条会话都从同一份现状和上下文开始：知识按主题登记成 Markdown、AI 写到没登记的地方先给你审阅、改动自动留痕、有改动时重复过时的自己收。",
   "type": "module",
   "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
   "exports": {
-    ".": "./lib/index.js",
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -20,7 +24,7 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=20",
+    "node": "^24.22.3 || >=26.13.1",
     "dsh": ">=0.3.0-rc.1"
   },
   "license": "MIT",
@@ -76,12 +80,16 @@
   ],
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.2.0",
+    "@deepseek-ai/dsh-agent": ">=0.3.0-rc.1",
     "@deepseek-ai/dsh-llm": ">=0.3.0-rc.1",
     "@deepseek-ai/dsh-tools": ">=0.3.0-rc.1",
     "@deepseek-ai/schemastery": ">=3.20.0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-agent": {
       "optional": true
     },
     "@deepseek-ai/dsh-llm": {
@@ -95,6 +103,7 @@
     }
   },
   "dsh": {
+    "manifestVersion": 1,
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
@@ -102,6 +111,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
+    "pretest": "pnpm build",
     "test": "node --test test/",
     "release:check": "node scripts/check-release.mjs",
     "release:verify": "node scripts/check-release.mjs --verify",
@@ -109,15 +119,16 @@
     "prepack": "pnpm build"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.0",
-    "@deepseek-ai/dsh-agent": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-agent-team": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-llm": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-schedule": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-session": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-tools": "0.3.0-rc.1",
-    "@deepseek-ai/schemastery": "3.20.0",
-    "@types/node": "^22.0.0",
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh-agent": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-agent-team": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-plugin-market-index": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-schedule": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-session": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
+    "@deepseek-ai/schemastery": "3.21.0",
+    "@types/node": "^24.0.0",
     "typescript": "^5.6.0"
   },
   "icon": "./icon.svg",

@@ -18,8 +18,15 @@ import { isWorkspaceEnabled } from './enabled.js'
 import { writeIntentOf } from './gate.js'
 import { DREAMS_FILE, dreamDue, formatDreamDue, formatWorkList } from './dream-due.js'
 import { beginDreamRun, finishDreamRun, recentPending } from './ledger.js'
-import { memoryDir, workspaceOf } from './paths.js'
+import { memoryDir } from './paths.js'
 import { atomicWrite } from './store.js'
+import {
+  ensureWorkspaceMembership,
+  isLocalExecution,
+  stateRootOf,
+  workingDirectoryOf,
+  workspaceIdOf,
+} from './workspace.js'
 
 const DREAM_FILE = 'dream.json'
 
@@ -40,6 +47,7 @@ const DEFAULTS = {
 const MIN_EVENT_GAP_MS = 6 * 60 * 60 * 1000
 
 interface DreamRecord {
+  version?: 1
   taskId: string
   everyHours: number
   deep: boolean
@@ -58,6 +66,10 @@ interface DreamRecord {
 interface DreamTarget {
   kind?: string
   sessionId?: string
+  create?: {
+    cwd?: string
+    workspaceId?: string
+  }
 }
 
 /** What one Host task looks like to this module. */
@@ -164,6 +176,7 @@ async function readDream(ws: string): Promise<DreamRecord | undefined> {
     const raw = JSON.parse(await fs.readFile(path.join(memoryDir(ws), DREAM_FILE), 'utf8')) as Partial<DreamRecord>
     if (typeof raw?.taskId !== 'string' || raw.taskId.length === 0) return undefined
     return {
+      version: 1,
       taskId: raw.taskId,
       title: typeof raw.title === 'string' && raw.title.trim().length > 0 ? raw.title : DREAM_TITLE,
       everyHours: typeof raw.everyHours === 'number' ? raw.everyHours : DEFAULTS.everyHours,
@@ -192,10 +205,13 @@ export async function upsertDream(
   actorSessionId: string,
   options: DreamOptions,
   signal?: AbortSignal,
+  workspaceId?: string,
 ): Promise<{ taskId: string; created: boolean; sessionId?: string }> {
   const prompt = dreamPrompt(ws, options.deep)
   const timing = { kind: 'every' as const, every_seconds: options.everyHours * 3600 }
-  const dedicated = { kind: 'new_once' as const, create: { cwd: ws } }
+  const dedicated = workspaceId === undefined
+    ? { kind: 'new_once' as const, create: { cwd: ws } }
+    : { kind: 'new_once' as const, create: { workspaceId } }
   const previous = await readDream(ws)
   if (previous) {
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -203,11 +219,17 @@ export async function upsertDream(
       if ('code' in viewed) break
       // Only a `session` destination means the dream Session actually exists; `new_once` is still just reserved.
       const pinned = viewed.target?.kind === 'session' ? viewed.target.sessionId : undefined
+      // DSH 0.4 names a workspace by id. A task created by an older release may still carry a
+      // legacy `cwd`, which would create an ungrouped Session; rewrite the not-yet-delivered
+      // destination before it does. A target that is already a pinned Session is left alone.
+      const wrongWorkspace = workspaceId !== undefined
+        && viewed.target?.kind === 'new_once'
+        && viewed.target.create?.workspaceId !== workspaceId
       const edited = await schedule.edit({
         id: viewed.id as never,
         action: 'update',
         // Omitting `target` keeps the destination, so the Session one run created is the one the next run uses.
-        patch: viewed.target?.kind === 'new'
+        patch: viewed.target?.kind === 'new' || wrongWorkspace
           ? { title: options.title, prompt, timing, target: dedicated }
           : { title: options.title, prompt, timing },
         expectedUpdatedAt: viewed.updatedAt ?? null,
@@ -230,7 +252,10 @@ export async function upsertDream(
 }
 
 async function record(ws: string, record: DreamRecord): Promise<void> {
-  await atomicWrite(path.join(memoryDir(ws), DREAM_FILE), `${JSON.stringify(record, null, 2)}\n`)
+  await atomicWrite(
+    path.join(memoryDir(ws), DREAM_FILE),
+    `${JSON.stringify({ version: 1, ...record }, null, 2)}\n`,
+  )
 }
 
 /**
@@ -397,7 +422,8 @@ export function registerDreamTool(ctx: Context, gated: GatedToolRegistry): void 
     async execute(args, exec) {
       const agent = exec.agent
       if (!agent) return 'evergreen_dream 需要一个会话上下文。'
-      const ws = agent.session.header.cwd ?? process.cwd()
+      const ws = stateRootOf(ctx, exec)
+      const workspaceId = await workspaceIdOf(ctx, exec, ws)
       const options = dreamOptions(args)
       try {
         const { taskId, created, sessionId } = await upsertDream(
@@ -406,7 +432,11 @@ export function registerDreamTool(ctx: Context, gated: GatedToolRegistry): void 
           agent.session.header.id,
           options,
           exec.signal,
+          workspaceId,
         )
+        if (workspaceId !== undefined && sessionId !== undefined) {
+          await ensureWorkspaceMembership(ctx, workspaceId, sessionId)
+        }
         const stored = await readDream(ws)
         // The act of arming is itself an activity signal: a backlog that predates it should not wait a week.
         await armDreamActivity(schedule(), ws, { actorSessionId: agent.session.header.id }).catch(() => {})
@@ -443,7 +473,7 @@ export function registerDreamTool(ctx: Context, gated: GatedToolRegistry): void 
       render: (_args, value) => [{ type: 'text', text: value }],
     },
     async execute(args, exec) {
-      const ws = workspaceOf(exec)
+      const ws = stateRootOf(ctx, exec)
       const phase = args.phase ?? 'ask'
       if (phase === 'start') {
         const pending = await recentPending(ws)
@@ -471,8 +501,19 @@ export function registerDreamTool(ctx: Context, gated: GatedToolRegistry): void 
       if (result.changes.length > 0) lines.push(await formatWorkList(ws, result.changes))
       const stored = await readDream(ws)
       if (stored !== undefined) {
-        lines.push(`当前安排：任务「${stored.title}」兜底每 ${String(stored.everyHours)} 小时，`
-          + `活动触发${stored.events ? `开（写入静默 ${String(stored.quietMinutes)} 分钟）` : '关'}。`)
+        let missing: string | undefined
+        try {
+          const viewed = await schedule().view({ id: stored.taskId as never })
+          if (viewed && typeof viewed === 'object' && 'code' in viewed) {
+            missing = String((viewed as { code?: unknown }).code)
+          }
+        } catch {
+          // The Host may be shutting down or the Schedule service may be unavailable.
+        }
+        lines.push(missing === undefined
+          ? `当前安排：任务「${stored.title}」兜底每 ${String(stored.everyHours)} 小时，`
+            + `活动触发${stored.events ? `开（写入静默 ${String(stored.quietMinutes)} 分钟）` : '关'}。`
+          : `记录里的整理任务已不在（${missing}）；要恢复请重新调用 evergreen_dream。`)
       } else {
         lines.push('这个工作区还没有排梦；要定期兜底核对就调用 evergreen_dream 排一条。')
       }
@@ -486,14 +527,15 @@ export function registerDreamTool(ctx: Context, gated: GatedToolRegistry): void 
     const stop = ctx.on('tools/post-execute', async (exec, result, next) => {
       const decision = await next()
       if (result.isError) return decision
-      if (!isWorkspaceEnabled(workspaceOf(exec))) return decision
+      const ws = stateRootOf(ctx, exec)
+      if (!isLocalExecution(ctx, exec) || !isWorkspaceEnabled(ws)) return decision
       const intent = writeIntentOf(exec.name, exec.arguments)
       if (intent === undefined) return decision
-      const ws = workspaceOf(exec)
+      const base = workingDirectoryOf(ctx, exec)
       const actorSessionId = exec?.agent?.session?.header?.id
       const reportPath = path.join(memoryDir(ws), DREAMS_FILE)
       const wroteReport = intent.targets.some(target => {
-        return path.resolve(ws, target) === reportPath
+        return path.resolve(base, target) === reportPath
       })
       if (wroteReport) {
         // The report is the dream's last step; recording the end here means a model that forgets phase="end" still

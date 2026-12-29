@@ -53,12 +53,6 @@ export function docsDir(ws: string): string {
   return path.join(memoryDir(ws), 'docs')
 }
 
-/** Resolve the workspace of the session behind a tool execution or agent. */
-export function workspaceOf(exec: any): string {
-  const cwd = exec?.agent?.session?.header?.cwd ?? exec?.session?.header?.cwd
-  return typeof cwd === 'string' && cwd.length > 0 ? cwd : process.cwd()
-}
-
 /** Resolve a workspace-relative path, rejecting escapes outside the workspace. */
 export function resolveInWorkspace(ws: string, relative: string): string | undefined {
   const abs = path.resolve(ws, relative)

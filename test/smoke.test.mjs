@@ -5,7 +5,8 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { resolveWorkspaceActivation, workspaceEnabled, workspacePathOfAgent } from '../lib/enabled.js'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { resolveWorkspaceActivation, workspaceEnabled } from '../lib/enabled.js'
 import { formatHint, recordRead, takeHint } from '../lib/hint.js'
 import { evaluateGate } from '../lib/gate.js'
 import { rebuildIndex } from '../lib/index-gen.js'
@@ -20,6 +21,14 @@ async function workspace() {
   await fs.writeFile(path.join(ws, 'docs', 'a.md'), '# a\n')
   await fs.writeFile(path.join(ws, 'docs', 'b.md'), '# b\n')
   return ws
+}
+
+async function activate(ws, enabled = true) {
+  await fs.mkdir(path.join(ws, '.dsh-evergreen'), { recursive: true })
+  await fs.writeFile(
+    path.join(ws, '.dsh-evergreen', 'activation.json'),
+    `${JSON.stringify({ version: 1, enabled, at: '2026-12-29T00:00:00+08:00' }, null, 2)}\n`,
+  )
 }
 
 const DOMAINS = [
@@ -881,12 +890,6 @@ test('the legacy lists still resolve their old policy (the one-time import is al
   )
 })
 
-test('activation resolves the workspace from the agent session cwd', () => {
-  const agent = { session: { header: { cwd: '/home/me/notes' } } }
-  assert.equal(workspacePathOfAgent(agent), '/home/me/notes')
-  assert.equal(workspacePathOfAgent({}), process.cwd())
-})
-
 /** Each of these owns a fresh tmpdir, but the marker cache and the import ledger are process-wide. */
 async function scopeModule(legacy) {
   const scope = await import('../lib/activate.js')
@@ -1123,4 +1126,201 @@ test('deactivating takes back the generated overlay and never touches one you wr
   await scopeModule(undefined)
   const quiet = await workspace()
   assert.equal(await scope.restoreOverlay(quiet), undefined)
+})
+
+test('DSH 0.4 workspace identity, state root, and effective working directory stay separate', async () => {
+  const main = await workspace()
+  const sub = path.join(main, 'sub')
+  await fs.mkdir(sub)
+  const { stateRootOf, workingDirectoryOf, workspaceIdOf, ensureWorkspaceMembership, isLocalExecution } =
+    await import('../lib/workspace.js')
+
+  let attached
+  const registry = {
+    resolveBySession: (id) => (id === 'session-1' ? { id: 'workspace-1', defaultEnvironmentId: 'env-1' } : undefined),
+    environments: { mainDirectory: (id) => (id === 'env-1' ? main : undefined) },
+    findByMainDirectory: async (directory) => (directory === main ? [{ id: 'workspace-1', defaultEnvironmentId: 'env-1' }] : []),
+    get: () => ({ id: 'workspace-1', attachSession: async (id) => { attached = id } }),
+  }
+  const ctx = {
+    get: (name) => {
+      if (name === 'workspaceRegistry') return registry
+      if (name === 'workingDirectory') return { get: () => sub }
+      return undefined
+    },
+  }
+  const subject = { agent: { session: { header: { id: 'session-1', cwd: sub } } } }
+
+  assert.equal(stateRootOf(ctx, subject), main)
+  assert.equal(workingDirectoryOf(ctx, subject), sub)
+  assert.equal(isLocalExecution(ctx, subject), true)
+  assert.equal(await workspaceIdOf(ctx, subject, main), 'workspace-1')
+  await ensureWorkspaceMembership(ctx, 'workspace-1', 'session-2')
+  assert.equal(attached, 'session-2')
+
+  // A legacy Session that kept its state in the original subdirectory is moved once to the
+  // workspace's main directory, so every Session in the workspace shares the same state.
+  await fs.mkdir(path.join(sub, '.dsh-evergreen'), { recursive: true })
+  assert.equal(stateRootOf(ctx, subject), main)
+  assert.ok((await fs.stat(path.join(main, '.dsh-evergreen'))).isDirectory())
+  await assert.rejects(fs.stat(path.join(sub, '.dsh-evergreen')))
+  // Without the optional services the original project directory is still the fallback.
+  assert.equal(stateRootOf({ get: () => undefined }, { agent: { session: { header: { cwd: sub } } } }), sub)
+
+  // A remote execution host has its own working directory and is not governed by the local gate.
+  const remote = {
+    get: (name) => (name === 'workingDirectory'
+      ? { get: () => sub, host: () => ({ id: 'remote', cwd: '/remote/work' }) }
+      : undefined),
+  }
+  assert.equal(workingDirectoryOf(remote, subject), '/remote/work')
+  assert.equal(isLocalExecution(remote, subject), false)
+})
+
+test('DSH 0.4 dream targets use workspaceId, and a legacy cwd target is rewritten', async () => {
+  const ws = await workspace()
+  const { upsertDream } = await import('../lib/dream.js')
+  const options = { everyHours: 168, deep: false, title: '梦', quietMinutes: 30, events: true }
+
+  const created = []
+  const schedule = {
+    async view() { return { code: 'schedule_not_found' } },
+    async create(request) { created.push(request); return { id: 'task-8' } },
+    async edit() { return { id: 'task-8' } },
+    async run() { return {} },
+  }
+  await upsertDream(schedule, ws, 'session-1', options, undefined, 'workspace-1')
+  assert.deepEqual(created[0].target, { kind: 'new_once', create: { workspaceId: 'workspace-1' } })
+
+  await fs.writeFile(
+    path.join(ws, '.dsh-evergreen', 'dream.json'),
+    `${JSON.stringify({ taskId: 'task-9', everyHours: 168, deep: false, title: '梦' })}\n`,
+  )
+  const edits = []
+  const legacy = {
+    async view() {
+      return { id: 'task-9', updatedAt: 'v1', target: { kind: 'new_once', create: { cwd: ws } } }
+    },
+    async edit(request) { edits.push(request); return { id: 'task-9' } },
+    async create() { throw new Error('must not create a second task') },
+    async run() { return {} },
+  }
+  await upsertDream(legacy, ws, 'session-1', options, undefined, 'workspace-1')
+  assert.deepEqual(edits[0].patch.target, { kind: 'new_once', create: { workspaceId: 'workspace-1' } })
+})
+
+test('str_replace_editor is recognized, and relative targets use the effective working directory', async () => {
+  const { writeIntentOf, evaluateGate } = await import('../lib/gate.js')
+  const ws = await workspace()
+  const sub = path.join(ws, 'sub')
+  await fs.mkdir(sub)
+  await fs.writeFile(path.join(sub, 'a.md'), '# a\n')
+
+  assert.equal(writeIntentOf('str_replace_editor', { command: 'view', path: 'sub/a.md' }), undefined)
+  const intent = writeIntentOf('str_replace_editor', {
+    command: 'str_replace', path: 'a.md', old_str: 'x', new_str: 'y',
+  })
+  assert.deepEqual(intent.targets, ['a.md'])
+  assert.deepEqual(evaluateGate({
+    ws, base: sub, domains: [{ name: 'sub', paths: ['sub'] }], targets: ['a.md'],
+  }), { allow: true })
+  assert.equal(evaluateGate({ ws, base: sub, domains: [], targets: ['a.md'] }).allow, false)
+})
+
+test('proposal replay refuses stale or ambiguous targets and replays str_replace_editor', async () => {
+  const ws = await workspace()
+  const { createProposal, applyProposal } = await import('../lib/proposals.js')
+
+  const stale = await createProposal(ws, {
+    tool: 'write', target: 'new.md', reason: 'test', args: { content: 'one' },
+  })
+  await fs.writeFile(path.join(ws, 'new.md'), 'changed elsewhere\n')
+  const staleResult = await applyProposal(ws, stale.id)
+  assert.equal(staleResult.ok, false)
+  assert.match(staleResult.error, /已变化/)
+
+  await fs.writeFile(path.join(ws, 'dup.md'), 'a\na\n')
+  const ambiguous = await createProposal(ws, {
+    tool: 'edit', target: 'dup.md', reason: 'test',
+    args: { file_path: 'dup.md', old_string: 'a', new_string: 'b' },
+  })
+  const ambiguousResult = await applyProposal(ws, ambiguous.id)
+  assert.equal(ambiguousResult.ok, false)
+  assert.match(ambiguousResult.error, /唯一匹配|不是唯一/)
+
+  const created = await createProposal(ws, {
+    tool: 'str_replace_editor', target: 'editor.md', reason: 'test',
+    args: { command: 'create', path: 'editor.md', file_text: 'hello\n' },
+  })
+  const createdResult = await applyProposal(ws, created.id)
+  assert.equal(createdResult.ok, true)
+  assert.equal(await fs.readFile(path.join(ws, 'editor.md'), 'utf8'), 'hello\n')
+
+  const inserted = await createProposal(ws, {
+    tool: 'str_replace_editor', target: 'editor.md', reason: 'test',
+    args: { command: 'insert', path: 'editor.md', insert_line: 1, new_str: 'world' },
+  })
+  assert.equal((await applyProposal(ws, inserted.id)).ok, true)
+  assert.equal(await fs.readFile(path.join(ws, 'editor.md'), 'utf8'), 'hello\nworld\n')
+})
+
+test('gated tools registered after mount reach already-live Agents', async () => {
+  const ws = await workspace()
+  await activate(ws)
+  const { createGatedTools } = await import('../lib/gated.js')
+  const agent = { session: { header: { cwd: ws } } }
+  let gate
+  const listeners = {}
+  const ctx = {
+    effect: (run) => run(),
+    tools: { include: (registry) => { gate = registry; return () => {} } },
+    agents: { list: () => [agent] },
+    on: (event, fn) => { (listeners[event] ??= []).push(fn); return () => {} },
+    get: () => undefined,
+  }
+  const gated = createGatedTools(ctx)
+  const make = (name) => defineTool({
+    name,
+    description: name,
+    parameters: {},
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
+    execute: async () => 'ok',
+  })
+  gated.register(make('evergreen_first'))
+  gated.mount()
+  assert.ok(gate.getAll(agent).some(tool => tool.name === 'evergreen_first'))
+  gated.register(make('evergreen_late'))
+  assert.ok(gate.getAll(agent).some(tool => tool.name === 'evergreen_late'))
+})
+
+test('an unknown fs-mutating tool becomes a proposal through fs/write-intent', async () => {
+  const ws = await workspace()
+  await activate(ws)
+  const listeners = {}
+  const ctx = {
+    effect: (run) => run(),
+    on: (event, fn) => { (listeners[event] ??= []).push(fn); return () => {} },
+    get: () => undefined,
+  }
+  const { installHooks } = await import('../lib/hooks.js')
+  installHooks(ctx, { hintEnabled: false, gateEnabled: true, historyEnabled: false })
+  const listener = listeners['fs/write-intent']?.[0]
+  assert.equal(typeof listener, 'function')
+  const abs = path.join(ws, 'future.md')
+  const actor = {
+    name: 'future_editor',
+    arguments: { path: 'future.md' },
+    agent: { session: { header: { id: 'session-1', cwd: ws } } },
+    signal: new AbortController().signal,
+  }
+  let nextCalls = 0
+  await assert.rejects(
+    listener({ targetKey: abs, displayPath: abs }, actor, async () => { nextCalls += 1; return undefined }),
+    /已保存为提案/,
+  )
+  assert.equal(nextCalls, 0)
+  const { listProposals } = await import('../lib/proposals.js')
+  const proposals = await listProposals(ws)
+  assert.equal(proposals.length, 1)
+  assert.equal(proposals[0].tool, 'future_editor')
 })
