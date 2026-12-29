@@ -2,7 +2,11 @@
 
 All notable changes to `dsh-evergreen`.
 
-## 0.2.1 — 2026-12-26
+## 0.2.2 — 2026-12-29
+
+> 0.2.1 was prepared (`chore: prepare 0.2.1 release`) but never published, so its notes are folded
+> here rather than shipped as an empty version. The newest version anyone actually installed is
+> 0.2.0.
 
 ### Added
 
@@ -28,6 +32,22 @@ All notable changes to `dsh-evergreen`.
 - The on-disk layout gains `.dsh-evergreen/activation.json` and, while deactivated,
   `.dsh-evergreen/AGENTS.local.md.disabled`. Neither is a knowledge file: they never enter the change
   record, the dream's work list, or any area's coverage.
+- **The gating became real, and with it the floor rose.** DSH 0.3 removed the
+  `ctx.tools.register(tool, { when })` overload, and a newer host does not reject the extra argument:
+  it drops the condition. On 0.3 and 0.4 that meant every area tool stayed visible in a workspace
+  where the plugin had no business acting — 「unactivated is untouched」 held for the hooks and not for
+  the tool list. Registration goes through `AgentToolRegistry` now, the supported shape: the visible
+  list is applied when an Agent is created, whenever the activation record changes, and once at load.
+  This is why the release is a minor and not a patch — **0.2.2 requires DSH 0.3.0-rc.1 or newer**,
+  stated as `engines.dsh: ">=0.3.0-rc.1"` and matching the `@deepseek-ai/dsh*` peer ranges.
+
+### Deprecated
+
+- `dsh-evergreen@0.1.0`, `0.1.1`, and `0.2.0` are deprecated on the registry: on DSH 0.3+ those
+  builds silently lose the tool-list gating described just above, which is the one behaviour the
+  0.2.x line exists to provide. They are still installable and they still work correctly on hosts
+  older than 0.3, so the market index keeps listing them with the ranges their own packages declare —
+  deprecation is a warning, not a block, and 0.2.x hosts have no newer option.
 
 ### Removed
 
@@ -53,8 +73,28 @@ All notable changes to `dsh-evergreen`.
 - One deliberate rough edge, stated because it is the only behavioural surprise left: an **empty**
   list is read as "no scope was configured", because the config layer materialises an omitted array
   as `[]` and treating that as "none" would silence every installation that never set the keys. So a
-  profile that wrote `enabledWorkspaces: []` on purpose will find workspaces with local use
-  activated; one sentence stops them, and `evergreen_status` names the state anywhere.
+   profile that wrote `enabledWorkspaces: []` on purpose will find workspaces with local use
+   activated; one sentence stops them, and `evergreen_status` names the state anywhere.
+
+### Fixed
+
+- **`engines.dsh` was an upper bound in disguise.** `"^0.3.0-rc.1"` reads `>=0.3.0-rc.1 <0.4.0.0`, so
+  a DSH 0.4 host refused to install a bundle written against the 0.3 API that 0.4 still provides —
+  `dsh plugin add` failed with `incompatible-version` and rolled the profile back. Written as an open
+  floor now. A range is a claim about capability, not about which version was current when the code
+  was written: check the API you import, then set the floor, and leave the ceiling out unless a break
+  is known.
+- **The index restated today's range for every version.** The pre-release check required *all* listed
+  versions to equal the current `package.json`, while the index generator only ever writes the entry it
+  is stamping — so tuning `engines.dsh` forced a hand edit that rewrote what 0.1.0–0.2.0 claim, and
+  those claims were false in both directions (they need an older floor and an older ceiling). The check
+  now compares the entry being released against `package.json`, requires any other entry to be a valid
+  range, and in `--verify` compares every listed version against what npm holds for that exact version.
+  That last part is the spec's rule (「`engines.dsh` 应与包自身的 `engines.dsh` 一致」), and no offline
+  check can substitute for it: `parseMarketIndex` validates the document, not the packages behind it.
+- The market index declares and fills the recommended sort keys, `github_stars` and
+  `npm_weekly_downloads` (npm's `last-week` window), so the Discover tab can order by them. These are
+  point-in-time readings; refresh them with the index generator, or before a release.
 
 ## 0.2.0 — 2026-12-18
 
