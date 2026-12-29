@@ -5,8 +5,8 @@ All notable changes to `dsh-evergreen`.
 ## 0.2.2 — 2026-12-29
 
 > 0.2.1 was prepared (`chore: prepare 0.2.1 release`) but never published, so its notes are folded
-> here rather than shipped as an empty version. The newest version anyone actually installed is
-> 0.2.0.
+> here rather than shipped as an empty version. Before this release, the newest published version
+> was 0.2.0.
 
 ### Added
 
