@@ -4,6 +4,11 @@ lib/
 .DS_Store
 *.tgz
 
+# dsh-evergreen generated overlay + per-workspace state (domains.json, history,
+# changes.jsonl, proposals). Delete the .dsh-evergreen/ line to commit domain docs.
+AGENTS.local.md
+.dsh-evergreen/
+
 # Maintainer design/release docs stay local; this is a public repository.
 docs/SPEC.md
 docs/OVERVIEW.md
